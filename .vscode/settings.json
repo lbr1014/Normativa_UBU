@@ -2,5 +2,6 @@
     "sonarlint.connectedMode.project": {
         "connectionId": "lbr1014",
         "projectKey": "lbr1014_TFG_RAG"
-    }
+    },
+    "liveServer.settings.port": 5501
 }
