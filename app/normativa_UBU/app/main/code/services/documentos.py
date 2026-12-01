@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass
 from collections.abc import Iterable
 from datetime import datetime
@@ -18,7 +19,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.utils import secure_filename
 
 from app.main.code.extensions import db
+from app.main.code.model.chunk import Chunk
 from app.main.code.model.documento import STATUS_WITH_MARKDOWN, Documento
+from app.main.code.model.embedding import Embedding
 
 ALLOWED_EXT = {".pdf"}
 MADRID_TZ = ZoneInfo("Europe/Madrid")
@@ -65,7 +68,6 @@ class JobCancelledError(RuntimeError):
     """
 
 
-
 def sha256_file(path: Path) -> str:
     """
     Calcula el hash SHA-256 de un archivo.
@@ -93,8 +95,9 @@ def _normalize_text(value: str) -> str:
     Returns:
         El texto en minusculas, sin tildes y sin espacios sobrantes.
     """
-    from app.main.code.model.documento import _normalize_document_text
-    return _normalize_document_text(value)
+    normalized = unicodedata.normalize("NFKD", value or "")
+    plain = "".join(char for char in normalized if not unicodedata.combining(char))
+    return plain.lower().strip()
 
 
 def _strip_markdown_line(raw_line: str) -> str:
@@ -256,25 +259,6 @@ def extract_pdf_footer_date(markdown_content: str | None) -> str:
     return ""
 
 
-def infer_document_metadata_from_filename(filename: str) -> tuple[str | None, str | None]:
-    """
-    Infiere metadatos del documento a partir del nombre del archivo.
-
-    Args:
-        filename: Nombre del archivo PDF.
-
-    Returns:
-        Una tupla con el Número de expediente y el tipo de documento.
-    """
-    inferred = Documento.infer_metadata_from_filename(filename)
-    if not isinstance(inferred, tuple):
-        return None, None
-    if len(inferred) == 1:
-        return inferred[0], None
-    if len(inferred) > 2:
-        return inferred[0], inferred[1]
-    return None, None
-
 class DocumentosService:
     """
     Servicio de gestion documental para archivos, Markdown e indexación.
@@ -284,29 +268,19 @@ class DocumentosService:
     def __init__(
         self,
         docs_dir: Path,
-        index_documents_dir=None,
         delete_chunks=None,
         markdown_converter=None,
-        **legacy_dependencies,
     ) -> None:
         """
         Construye el servicio con sus dependencias principales.
 
         Args:
             docs_dir: Directorio base donde se almacenan los PDFs.
-            index_documents_dir: Dependencia para indexar documentos por directorio.
             delete_chunks: Función que elimina chunks previos del indice.
             markdown_converter: Función opcional para convertir PDFs a Markdown.
         """
-        if index_documents_dir is None:
-            index_documents_dir = legacy_dependencies.pop("index_pliegos_dir", None)
-        if legacy_dependencies:
-            unknown = ", ".join(sorted(legacy_dependencies))
-            raise TypeError(f"Dependencias no reconocidas: {unknown}")
-
         self.docs_dir = docs_dir
         self.docs_dir.mkdir(parents=True, exist_ok=True)
-        self.index_documents_dir = index_documents_dir
         self.delete_chunks = delete_chunks
         self.markdown_converter = markdown_converter
 
@@ -682,7 +656,7 @@ class DocumentosService:
         doc.delete_vector_relations()
 
 
-    def convert_document_to_markdown(self, doc: Documento, on_page_start=None) -> bool:
+    def convert_document_to_markdown(self, doc: Documento, on_page_start=None, *, force: bool = False) -> bool:
         """
         Convierte un documento individual a Markdown si es necesario.
 
@@ -698,7 +672,7 @@ class DocumentosService:
             RuntimeError: Si no se pudo generar Markdown y no existía previamente.
             FileNotFoundError: Si el PDF no existe en disco.
         """
-        if doc.markdown_content:
+        if doc.markdown_content and not force:
             doc.mark_markdown_available()
             db.session.commit()
             return False
@@ -717,6 +691,8 @@ class DocumentosService:
         if not markdown_content:
             raise RuntimeError(f"No se pudo guardar el Markdown generado para {doc.nombre}.")
 
+        if force:
+            doc.status = STATUS_WITH_MARKDOWN
         doc.mark_markdown_available(markdown_content)
         db.session.commit()
         return True
@@ -773,7 +749,6 @@ class DocumentosService:
         return page_callback
 
 
-
     def _process_pending_markdown_doc(
         self,
         doc: Documento,
@@ -809,74 +784,40 @@ class DocumentosService:
             db.session.rollback()
             return "failed"
 
-    def _prepare_document_for_vector_update(self, doc: Documento, *, require_pdf: bool = True) -> Path:
-        """
-        Prepara un documento para reindexarlo en la base vectorial.
-
-        Args:
-            doc: Documento que se va a reindexar.
-            require_pdf: Si es ``True``, se lanzará un error si el PDF no existe en disco.
-
-        Returns:
-            La ruta del PDF listo para ser indexado.
-        """
+    def _prepare_document_for_vector_update(self, doc: Documento) -> None:
+        """Marca el documento en proceso y elimina sus fragmentos anteriores."""
         doc.mark_vector_processing()
         db.session.commit()
-        pdf_path = Path(doc.path)
-        if require_pdf and not pdf_path.exists():
-            raise FileNotFoundError(f"PDF no existe en contenedor: {pdf_path}")
         try:
             self.delete_chunks(doc.nombre)
         except DOCUMENTOS_RECOVERABLE_ERRORS:
             logger.exception(REMOTE_CHUNKS_DELETE_ERROR, doc.nombre)
         doc.delete_vector_relations()
-        return pdf_path
 
-    def _index_vector_document(self, doc: Documento, index_pdf) -> int:
+    def _index_vector_document(self, doc: Documento) -> int:
+        """Indexa el Markdown guardado, incluyendo la estructura y los metadatos."""
+        from .rag.PrototipoRAG import index_markdown
 
-        """
-        Indexa un documento y actualiza su estado y Número de chunks.
+        markdown = doc.markdown_content
+        if not markdown or not markdown.strip():
+            raise ValueError("El documento debe convertirse a Markdown antes de indexarlo.")
 
-        Args:
-            doc: Documento que se va a indexar.
-            index_pdf: Función que genera los chunks vectoriales.
-
-        Returns:
-            El Número de chunks indexados para el documento.
-        """
-        use_markdown = bool(doc.markdown_content)
-        pdf_path = self._prepare_document_for_vector_update(doc, require_pdf=not use_markdown)
-
-        if use_markdown:
-            from .rag.PrototipoRAG import index_markdown
-            document_metadata = extract_document_metadata_from_markdown(doc.markdown_content, Path(doc.nombre).stem)
-
-            vector_docs = index_markdown(
-                doc.markdown_content or "",
-                filename=Path(doc.path).name,
-                title=document_metadata.title,
-                pdf_date=document_metadata.date,
-                sha256=getattr(doc, "hash", "") or "",
-                document_id=doc.id,
-                numero_expediente=getattr(doc, "numero_expediente", None),
-                tipo_documento=getattr(doc, "tipo_documento", None),
-                issuing_body=document_metadata.issuing_body,
-                document_code=document_metadata.document_code,
-            )
-        else:
-            vector_docs = index_pdf(
-                pdf_path,
-                document_id=doc.id,
-                numero_expediente=getattr(doc, "numero_expediente", None),
-                tipo_documento=getattr(doc, "tipo_documento", None),
-            )
-
+        document_metadata = extract_document_metadata_from_markdown(markdown, Path(doc.nombre).stem)
+        self._prepare_document_for_vector_update(doc)
+        vector_docs = index_markdown(
+            markdown,
+            filename=Path(doc.path).name,
+            title=document_metadata.title,
+            pdf_date=document_metadata.date,
+            sha256=doc.hash,
+            document_id=doc.id,
+            issuing_body=document_metadata.issuing_body,
+            document_code=document_metadata.document_code,
+        )
         if not vector_docs:
-            raise RuntimeError("index_pdf devolvió 0 chunks (PDF sin texto o ruta inválida)")
+            raise RuntimeError("El Markdown no produjo fragmentos indexables.")
 
         update_sql(doc, vector_docs)
-        db.session.commit()
-
         doc.mark_indexed(len(vector_docs))
         db.session.commit()
         return len(vector_docs)
@@ -1052,9 +993,25 @@ class DocumentosService:
         Returns:
             Un resumen con total, indexados y fallidos.
         """
-        from .rag.PrototipoRAG import index_pdf
+        from .rag.PrototipoRAG import embedding_model
+
         self.purge_missing_files()
-        docs = Documento.query.filter(Documento.status.in_(["cargado", STATUS_WITH_MARKDOWN, "fallido"])).all()
+        current_embeddings = (
+            db.select(Embedding.id)
+            .join(Chunk, Embedding.chunk_id == Chunk.id)
+            .where(
+                Chunk.document_id == Documento.id,
+                Embedding.model_id == embedding_model.model_id,
+                Chunk.structural_metadata["source"].as_string() == "markdown",
+            )
+            .exists()
+        )
+        docs = Documento.query.filter(
+            Documento.markdown_content.is_not(None),
+            db.func.trim(Documento.markdown_content) != "",
+            Documento.status.in_(["cargado", STATUS_WITH_MARKDOWN, "fallido", "procesado"])
+            | ((Documento.status == "indexado") & ~current_embeddings)
+        ).all()
         total = len(docs)
         indexed = 0
         failed = 0
@@ -1068,16 +1025,16 @@ class DocumentosService:
                 on_current_doc(doc.nombre)
 
             try:
-                self._index_vector_document(doc, index_pdf)
+                self._index_vector_document(doc)
                 indexed += 1
-                if on_progress:
-                    on_progress(i, total)
-
             except JobCancelledError:
                 raise
             except DOCUMENTOS_RECOVERABLE_ERRORS as ex:
                 self._mark_vector_update_failed(doc, ex)
                 failed += 1
+
+            if on_progress:
+                on_progress(i, total)
 
         return {"total": total, "indexed": indexed, "failed": failed}
 

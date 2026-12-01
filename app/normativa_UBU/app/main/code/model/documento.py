@@ -5,7 +5,6 @@ Script con la entidad SQLAlchemy que representa los documentos PDF gestionados p
 
 from __future__ import annotations
 
-import unicodedata
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -16,20 +15,6 @@ from app.main.code.extensions import db
 
 MADRID_TZ = ZoneInfo("Europe/Madrid")
 STATUS_WITH_MARKDOWN = "con markdown"
-
-def _normalize_document_text(value: str) -> str:
-    """
-    Normaliza un texto de documento para facilitar la inferencia de tipo documental.
-    
-    Args:
-        value (str): El texto a normalizar.
-    
-    Returns:
-        str: El texto normalizado.
-    """
-    normalized = unicodedata.normalize("NFKD", value or "")
-    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
-    return normalized.lower().strip()
 
 
 class Documento(db.Model):
@@ -47,8 +32,6 @@ class Documento(db.Model):
         status: Estado de procesamiento del documento.
         markdown_content: Contenido Markdown generado a partir del PDF.
         error_message: Mensaje de error asociado al documento.
-        numero_expediente: Número de expediente inferido del nombre.
-        tipo_documento: Tipo de documento inferido.
     """
 
     __tablename__ = "documents"
@@ -71,41 +54,10 @@ class Documento(db.Model):
         Args:
             **kwargs: Valores iniciales del modelo SQLAlchemy.
         """
-        legacy_numero_expediente = kwargs.pop("numero_expediente", None)
-        legacy_tipo_documento = kwargs.pop("tipo_documento", None)
         super().__init__(**kwargs)
-        self._legacy_numero_expediente = legacy_numero_expediente
-        self._legacy_tipo_documento = legacy_tipo_documento
         if not self.modified_at:
             self.modified_at = datetime.now(MADRID_TZ)
 
-    @staticmethod
-    def infer_metadata_from_filename(filename: str) -> tuple[str | None, str | None]:
-        """
-        Infierne expediente y tipo documental desde el nombre del PDF.
-
-        Args:
-            filename (str): Nombre del archivo PDF.
-
-        Returns:
-            tuple[str | None, str | None]: Tupla con el número de expediente y el tipo de documento inferido.
-        """
-        stem = Path(filename or "").stem
-        if not stem:
-            return None, None
-
-        parts = [part.strip() for part in stem.split("__", maxsplit=1)]
-        expediente = parts[0] if len(parts) == 2 and parts[0] else None
-        descriptive_text = parts[1] if len(parts) == 2 else stem
-        normalized = _normalize_document_text(descriptive_text.replace("_", " ").replace("-", " "))
-
-        tipo_documento = None
-        if "tecnico" in normalized or "prescripciones tecnicas" in normalized:
-            tipo_documento = "tecnico"
-        elif "administrativo" in normalized or "administrativas" in normalized:
-            tipo_documento = "administrativo"
-
-        return expediente, tipo_documento
 
     @property
     def has_markdown(self) -> bool:
@@ -117,29 +69,6 @@ class Documento(db.Model):
         """
         return bool(self.markdown_content)
 
-    @property
-    def numero_expediente(self) -> None:
-        """
-        Campo legacy de licitaciones retirado: los metadatos útiles viven en chunks estructurales.
-        """
-        return getattr(self, "_legacy_numero_expediente", None)
-
-    @numero_expediente.setter
-    def numero_expediente(self, _value) -> None:
-        self._legacy_numero_expediente = _value
-        return None
-
-    @property
-    def tipo_documento(self) -> None:
-        """
-        Campo legacy de licitaciones retirado.
-        """
-        return getattr(self, "_legacy_tipo_documento", None)
-
-    @tipo_documento.setter
-    def tipo_documento(self, _value) -> None:
-        self._legacy_tipo_documento = _value
-        return None
 
     def clear_markdown_content(self) -> None:
         """
@@ -183,7 +112,6 @@ class Documento(db.Model):
         Returns:
             Documento inicializado con metadatos inferidos.
         """
-        numero_expediente, tipo_documento = cls.infer_metadata_from_filename(pdf_path.name)
         return cls(
             nombre=pdf_path.name,
             path=str(pdf_path),
@@ -194,8 +122,6 @@ class Documento(db.Model):
             markdown_content=None,
             status=status,
             error_message=None,
-            numero_expediente=numero_expediente,
-            tipo_documento=tipo_documento,
         )
 
     def refresh_file_metadata(self, pdf_path: Path, file_hash: str, modified_at: datetime) -> bool:
@@ -335,6 +261,8 @@ class Documento(db.Model):
             seg = int(meta.get("segment_index", -1))
             sha = (meta.get("sha256") or meta.get("doc_sha256") or "").strip()
             structure = dict(meta.get("structure") or {})
+            if meta.get("source"):
+                structure["source"] = meta["source"]
             structure_type = meta.get("type") or structure.get("type")
             page = meta.get("page", structure.get("page"))
             level = meta.get("level", structure.get("level"))
@@ -382,4 +310,3 @@ class Documento(db.Model):
                 embedding.model_id = embedding_model.model_id
                 embedding.embedding_size = embedding_model.embedding_size
                 embedding.distance = "cosine"
-

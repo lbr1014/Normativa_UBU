@@ -11,7 +11,6 @@ from .documento import Documento
 from .embedding import Embedding
 from .job_state import State
 from .markdown_conversion_state import MarkdownConversionState
-from .rag_evaluation_state import RAGEvaluationState
 from .rag_query_state import RAGQueryState
 from .user import User
 from .vector_update_state import VectorUpdateState
@@ -24,7 +23,6 @@ __all__ = [
     "Documento",
     "Embedding",
     "MarkdownConversionState",
-    "RAGEvaluationState",
     "RAGQueryState",
     "State",
     "User",

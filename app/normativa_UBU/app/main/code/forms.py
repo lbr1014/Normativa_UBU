@@ -6,9 +6,7 @@ Script con los formularios Flask-WTF usados por autenticación, administración,
 from typing import ClassVar
 
 from flask import current_app
-from flask_login import current_user
 from flask_wtf import FlaskForm
-from flask_wtf.file import FileAllowed, FileField
 from wtforms import (
     BooleanField,
     HiddenField,
@@ -32,7 +30,6 @@ from .countries import COUNTRY_CHOICES, DEFAULT_COUNTRY_CODE, country_choices
 from .error_handling import PasswordSecurity
 from .inetrnacionalizacion.tarduccion import get_locale, localize_form, t
 from .services.email_verification import verify_email
-from .services.rag.PrototipoRAG import get_rag_llm_model_choices
 
 # Constantes para claves de traducción de campos comunes
 """str: Clave de traducción para el campo email."""
@@ -313,83 +310,6 @@ class AdminCreateUserForm(LocalizedFlaskForm):
     submit = SubmitField("Crear usuario")
 
 
-class EditUserForm(LocalizedFlaskForm):
-    """
-    Formulario para editar los datos del usuario autenticado.
-
-    Permite modificar nombre, email y contraseña del usuario actual.
-    Los campos son opcionales para permitir actualizaciones parciales.
-    """
-
-    i18n_fields: ClassVar[dict[str, str]] = {
-        "nombre": NAME,
-        "email": EMAIL,
-        "country_code": COUNTRY,
-        "profile_image": "user.profile_image",
-        "new_password": "auth.new_password",
-        "language": "user.language",
-        "preferred_model": "user.preferred_model",
-        "submit": "common.save_changes",
-    }
-    i18n_placeholders: ClassVar[dict[str, str]] = {
-        "new_password": "user.leave_empty_password",
-    }
-    i18n_validator_messages: ClassVar[dict[str, dict[str, str]]] = {
-        "nombre": {
-            "Length": MIN_LENGTH_NAME,
-        },
-        "email": {
-            "Email": VALIDATION_EMAIL,
-            "Length": "validation.max_length_255",
-        },
-        "new_password": {
-            "Length": MIN_LENGTH_PASSWRD,
-            "PasswordSecurity": VALIDATE_PASSWRD_SECURITY,
-        },
-        "profile_image": {
-            "FileAllowed": "validation.allowed_image_formats",
-        },
-    }
-    i18n_choices: ClassVar[dict[str, list[tuple[str, str]]]] = {
-        "language": [
-            ("es", "user.language.es"),
-            ("en", "user.language.en"),
-        ],
-    }
-
-    nombre = StringField("Nombre", validators=[Optional(), Length(min=2, max=50)])
-    email = StringField("Email", validators=[Optional(), Email(), Length(max=255)])
-    country_code = SelectField("Pais", choices=COUNTRY_CHOICES, default=DEFAULT_COUNTRY_CODE, validators=[Optional()])
-    profile_image = FileField("Foto de perfil", validators=[FileAllowed(["jpg", "jpeg", "png", "webp"], "validation.allowed_image_formats")])
-    new_password = PasswordField("Nueva contraseña", validators=[Optional(), Length(min=8), PasswordSecurity()])
-    preferred_model = SelectField("Modelo de lenguaje", choices=[], default="llama3.1:8b-instruct-q4_K_M", validators=[Optional()], validate_choice=False)
-    language = SelectField("Idioma", choices=[], default="es", validators=[Optional()])
-    submit = SubmitField("Guardar cambios")
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
-        self.preferred_model.choices = get_rag_llm_model_choices()
-
-    def validate_email(self, field: StringField) -> None:
-        """
-        Valida el email usando Emailable (si hay API key configurada).
-
-        Solo se aplica cuando el usuario proporciona un nuevo email distinto al actual.
-        Si no hay API key o hay un error de red, no bloquea para mantener el
-        comportamiento anterior.
-        """
-        if not field.data:
-            return
-
-        new_email = field.data.lower().strip()
-        current_email = (getattr(current_user, "email", "") or "").lower().strip()
-        if current_email and new_email == current_email:
-            return
-
-        _validate_email_with_emailable(field)
-
-
 class RAGQueryForm(LocalizedFlaskForm):
     """
     Formulario para enviar preguntas al sistema RAG.
@@ -416,87 +336,3 @@ class RAGQueryForm(LocalizedFlaskForm):
     question = TextAreaField("Pregunta", validators=[DataRequired(), Length(max=2000)])
     model = SelectField("Modelo", choices=[], validators=[Optional(), Length(max=255)], validate_choice=False)
     submit = SubmitField("Preguntar")
-
-
-class RAGDefaultQueryForm(LocalizedFlaskForm):
-    """
-    Formulario guiado para construir consultas frecuentes al sistema RAG.
-    """
-
-    i18n_fields: ClassVar[dict[str, str]] = {
-        "expediente": "rag_default.expediente_label",
-        "question_kind": "rag_default.question_kind_label",
-        "section": "rag_default.section_label",
-        "model": "rag.model_label",
-        "question": "rag.question_label",
-        "submit": "rag.ask_button",
-    }
-    i18n_validator_messages: ClassVar[dict[str, dict[str, str]]] = {
-        "question": {
-            "DataRequired": VALIDATION_REQUIRED,
-            "Length": "validation.max_length_2000",
-        },
-    }
-
-    expediente = SelectField("Expediente", choices=[], validators=[Optional(), Length(max=255)], validate_choice=False)
-    question_kind = SelectField("Pregunta tipo", choices=[], validators=[Optional(), Length(max=60)], validate_choice=False)
-    section = SelectField("Apartado", choices=[], validators=[Optional(), Length(max=255)], validate_choice=False)
-    question = HiddenField("Pregunta", validators=[DataRequired(), Length(max=2000)])
-    model = SelectField("Modelo", choices=[], validators=[Optional(), Length(max=255)], validate_choice=False)
-    submit = SubmitField("Preguntar")
-
-
-class ForgotPasswordForm(LocalizedFlaskForm):
-    """
-    Formulario para solicitar un enlace de recuperación de contraseña.
-
-    Inicia el proceso de recuperación de contraseña enviando un email
-    con un token de restablecimiento al usuario.
-    """
-
-    i18n_fields: ClassVar[dict[str, str]] = {
-        "email": EMAIL,
-        "submit": "auth.forgot_password_submit",
-    }
-    i18n_validator_messages: ClassVar[dict[str, dict[str, str]]] = {
-        "email": {
-            "DataRequired": VALIDATION_REQUIRED,
-            "Email": VALIDATION_EMAIL,
-        },
-    }
-
-    email = StringField("Email", validators=[DataRequired(), Email()])
-    submit = SubmitField("Recuperar contraseña")
-
-
-class ResetPasswordForm(LocalizedFlaskForm):
-    """
-    Formulario para guardar una nueva contraseña tras validar el token.
-
-    Completa el proceso de recuperación de contraseña permitiendo al usuario
-    establecer una nueva contraseña segura tras verificar el token enviado por email.
-    """
-
-    i18n_fields: ClassVar[dict[str, str]] = {
-        "password": "auth.new_password",
-        "confirm_password": "auth.repeat_password",
-        "submit": "auth.reset_password_submit",
-    }
-    i18n_validator_messages: ClassVar[dict[str, dict[str, str]]] = {
-        "password": {
-            "DataRequired": VALIDATION_REQUIRED,
-            "Length": MIN_LENGTH_PASSWRD,
-            "PasswordSecurity": VALIDATE_PASSWRD_SECURITY,
-        },
-        "confirm_password": {
-            "DataRequired": VALIDATION_REQUIRED,
-            "EqualTo": "auth.password_mismatch",
-        },
-    }
-
-    password = PasswordField("Nueva contraseña", validators=[DataRequired(), Length(min=8), PasswordSecurity()])
-    confirm_password = PasswordField(
-        "Repite la contraseña",
-        validators=[DataRequired(), EqualTo("password", message="Las contraseñas no coinciden")],
-    )
-    submit = SubmitField("Cambiar contraseña")

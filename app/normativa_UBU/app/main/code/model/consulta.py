@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import JSON
 
+from app.main.code.conversation_topic import extract_conversation_topic
 from app.main.code.extensions import db
 from app.main.code.model.consulta_chunk import ConsultaChunk
 
@@ -32,6 +33,7 @@ class Consulta(db.Model):
     __tablename__ = "consultas"
 
     id = db.Column(db.Integer, primary_key=True)
+    conversation_id = db.Column(db.Integer, nullable=True, index=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     user = db.relationship(
         "User",
@@ -44,6 +46,10 @@ class Consulta(db.Model):
     tiempo_respuestas = db.Column(db.Float, nullable=False)
     execution_device = db.Column(db.String(10), nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
+
+    @property
+    def conversation_topic(self) -> str:
+        return extract_conversation_topic(self.pregunta)
 
     def __init__(self, **kwargs):
         """
@@ -73,11 +79,10 @@ class Consulta(db.Model):
         from app.main.code.model.chunk import Chunk
 
         retrieved = data.get("retrieved", []) or []
-        top_retrieved = retrieved[:10]
         chunk_links: list[tuple[dict, Chunk]] = []
         fragmentos: list[dict] = []
 
-        for item in top_retrieved:
+        for item in retrieved:
             chunk_obj = Chunk.find_from_retrieved_item(item)
             if chunk_obj is not None:
                 chunk_links.append((item, chunk_obj))
@@ -105,4 +110,3 @@ class Consulta(db.Model):
             )
 
         return consulta
-    

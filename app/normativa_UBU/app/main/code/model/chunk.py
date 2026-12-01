@@ -26,8 +26,6 @@ class Chunk(db.Model):
         doc_sha256: Hash del documento usado para controlar versiones.
         n_chars: Número aproximado de caracteres del fragmento.
         n_tokens: Número aproximado de tokens, si está disponible.
-        numero_expediente: Número de expediente inferido o recuperado.
-        tipo_documento: Tipo documental inferido.
         created_at: Fecha y hora de creación del fragmento.
     """
 
@@ -60,31 +58,11 @@ class Chunk(db.Model):
         Args:
             **kwargs: Valores iniciales del modelo SQLAlchemy.
         """
-        legacy_numero_expediente = kwargs.pop("numero_expediente", None)
-        legacy_tipo_documento = kwargs.pop("tipo_documento", None)
         super().__init__(**kwargs)
-        self._legacy_numero_expediente = legacy_numero_expediente
-        self._legacy_tipo_documento = legacy_tipo_documento
         if not self.created_at:
             self.created_at = datetime.now(ZoneInfo("Europe/Madrid"))
 
-    @property
-    def numero_expediente(self) -> None:
-        return getattr(self, "_legacy_numero_expediente", None)
 
-    @numero_expediente.setter
-    def numero_expediente(self, _value) -> None:
-        self._legacy_numero_expediente = _value
-        return None
-
-    @property
-    def tipo_documento(self) -> None:
-        return getattr(self, "_legacy_tipo_documento", None)
-
-    @tipo_documento.setter
-    def tipo_documento(self, _value) -> None:
-        self._legacy_tipo_documento = _value
-        return None
             
     @classmethod
     def find_from_retrieved_item(cls, item: dict) -> Chunk | None:
@@ -165,7 +143,6 @@ class Chunk(db.Model):
             dict: El fragmento serializable.
         """
         chunk_metadata = dict(item.get("metadata") or {})
-        chunk_metadata.pop("tipo_documento", None)
         chunk = item.get("chunk", "") or ""
 
         if chunk_obj is not None:
@@ -189,5 +166,7 @@ class Chunk(db.Model):
             "similitud": float(item.get("similitud", 0.0)),
             "qdrant_point_id": str(item.get("qdrant_point_id", "") or ""),
             "chunk": str(chunk),
+            "in_context": item.get("in_context", False),
+            "cited_quotes": item.get("cited_quotes", []),
             "metadata": chunk_metadata,
         }

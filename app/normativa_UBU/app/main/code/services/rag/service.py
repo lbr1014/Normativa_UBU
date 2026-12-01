@@ -14,6 +14,7 @@ from typing import Any
 
 from flask_login import current_user
 
+from app.main.code.conversation_topic import extract_conversation_topic
 from app.main.code.extensions import db
 from app.main.code.inetrnacionalizacion.tarduccion import translate_for
 from app.main.code.model.chunk import Chunk
@@ -42,69 +43,9 @@ EMPTY_ANSWER: dict[str, Any] = {
     "chunk": "",
 }
 
-QUESTION_MIN_CHUNKS = 5
 QUESTION_MAX_CHUNKS = 20
 
-GUIDED_QUERY_PROFILES = {
-    "summary": {
-        "phrases": ("resumen general y detallado del documento", "resumen detallado del documento"),
-        "retrieval_k": 80,
-    },
-    "amounts": {
-        "phrases": ("cantidades economicas", "importes", "presupuestos", "umbrales"),
-        "retrieval_k": 18,
-    },
-    "deadlines": {
-        "phrases": ("plazos importantes", "fecha limite", "presentacion de ofertas"),
-        "retrieval_k": 18,
-    },
-    "solvency": {
-        "phrases": ("requisitos de solvencia",),
-        "retrieval_k": 14,
-    },
-    "criteria": {
-        "phrases": ("criterios de adjudicacion", "ponderacion"),
-        "retrieval_k": 16,
-    },
-    "guarantees": {
-        "phrases": ("garantias provisionales", "garantias definitivas"),
-        "retrieval_k": 12,
-    },
-    "budget": {
-        "phrases": ("presupuesto base", "valor estimado"),
-        "retrieval_k": 14,
-    },
-    "duration": {
-        "phrases": ("duracion del contrato", "posibles prorrogas"),
-        "retrieval_k": 12,
-    },
-    "penalties": {
-        "phrases": ("penalizaciones", "causas de resolucion", "incumplimientos"),
-        "retrieval_k": 16,
-    },
-    "submission": {
-        "phrases": ("presentar la oferta", "documentacion requerida", "sobres o archivos"),
-        "retrieval_k": 16,
-    },
-}
-
 QUESTION_MIN_SIMILARITY = 0.5
-
-DOCUMENT_REFERENCE_KEYWORDS = {
-    "pliego",
-    "pliegos",
-    "documento",
-    "documentos",
-    "norma",
-    "normas",
-    "normativa",
-    "sobre",
-    "del",
-    "de",
-    "que",
-    "y",
-    "o",
-}
 
 
 def normalize_text(value: str | None) -> str:
@@ -131,150 +72,11 @@ def normalize_text(value: str | None) -> str:
     return re.sub(r"\s+", " ", normalized).strip()
 
 
-def detect_tipo_documento(question: str) -> str | None:
-    """
-    Detecta si la pregunta se refiere a pliegos administrativos o técnicos.
-    Analiza el texto de la pregunta para determinar si solicita información
-    específica sobre pliegos administrativos o técnicos basándose en palabras clave.
+def _query_profile(question: str) -> tuple[str, int]:
+    if re.search(r"\b(?:resumen|resume|resumir)\b", normalize_text(question)):
+        return "summary", 80
+    return "general", QUESTION_MAX_CHUNKS
 
-    Args:
-        question: Texto de la pregunta del usuario.
-
-    Returns:
-        "administrativo" si la pregunta menciona pliegos administrativos,
-        "tecnico" si menciona pliegos técnicos,
-        None si no se detecta un tipo específico o se mencionan ambos.
-    """
-
-    return None
-
-def normalize_guided_retrieval_k(profile_name: str, retrieval_k: int | None) -> int:
-    """
-    Normaliza el numero de chunks que se pediran a Qdrant para un perfil.
-
-    Todas las preguntas tienen un minimo de 5. El resumen puede pedir mas
-    contexto; el resto queda limitado a 20 para mantener prompts razonables.
-    """
-    normalized_k = max(QUESTION_MIN_CHUNKS, int(retrieval_k or QUESTION_MAX_CHUNKS))
-    if profile_name != "summary":
-        normalized_k = min(normalized_k, QUESTION_MAX_CHUNKS)
-    return normalized_k
-
-
-def detect_guided_query_profile(question: str) -> tuple[str, int]:
-    """
-    Detecta las preguntas generadas por el formulario guiado y devuelve el
-    perfil de prompt junto con el número de chunks recomendado.
-
-    Args:
-        question: Texto de la pregunta del usuario.
-
-    Returns:
-        Una tupla con el nombre del perfil y el número de chunks recomendado.
-    """
-    normalized = normalize_text(question)
-    for profile_name, config in GUIDED_QUERY_PROFILES.items():
-        if any(phrase in normalized for phrase in config["phrases"]):
-            return profile_name, normalize_guided_retrieval_k(profile_name, config["retrieval_k"])
-    return "general", normalize_guided_retrieval_k("general", QUESTION_MAX_CHUNKS)
-
-
-def extract_expediente_candidate(question: str) -> str | None:
-    """
-    Extrae un posible número de expediente de una pregunta usando expresiones regulares.
-    Busca patrones comunes de referencia a expedientes en el texto de la pregunta,
-    tanto entre comillas como en formatos estándar de expediente.
-
-    Args:
-        question: Texto de la pregunta que puede contener una referencia a expediente.
-
-    Returns:
-        Número de expediente candidato si se encuentra un patrón válido,
-        None si no se encuentra ningún patrón o el candidato está vacío.
-    """
-
-    expediente_prefix = r"expediente(?:\s+n[uú]mero|\s+n[ºo]?)?"
-    expediente_separator = r"\s*[:#-]?\s*"
-    expediente_token = r"[A-Za-z0-9][A-Za-z0-9/_.-]*"
-    expediente_smulti = rf"{expediente_token}(?:\s+{expediente_token}){{0,5}}"
-
-    question = (question or "").strip()
-
-    if not question:
-        return None
-
-    quoted_pattern = rf"{expediente_prefix}{expediente_separator}[\"â€œ](.+?)[\"â€]"
-    quoted = re.search(quoted_pattern, question, re.IGNORECASE)
-
-    if quoted:
-        return quoted.group(1).strip() or None
-
-    normal_pattern = rf"{expediente_prefix}{expediente_separator}({expediente_smulti})"
-    match = re.search(normal_pattern, question, re.IGNORECASE)
-
-    if not match:
-        return None
-
-    words = match.group(1).strip().split()
-
-    while words and normalize_text(words[-1]) in DOCUMENT_REFERENCE_KEYWORDS:
-        words.pop()
-
-    candidate = " ".join(words).strip(" ,.;:")
-    return candidate or None
-
-def resolve_numero_expediente(question: str) -> str | None:
-    """
-    Resuelve un número de expediente válido a partir de una pregunta.
-    Extrae un candidato de expediente de la pregunta y lo valida contra
-    los expedientes existentes en la base de datos, intentando coincidencias
-    exactas y normalizadas.
-
-    Args:
-        question: Texto de la pregunta que puede contener una referencia a expediente.
-
-    Returns:
-        Número de expediente válido de la base de datos si se encuentra coincidencia,
-        el candidato original si no se encuentra en BD pero tiene formato válido,
-        None si no se puede extraer ningún candidato.
-    """
-
-    return None
-
-DOC_TYPE_MARKERS = {
-    "[doc_type=administrativo]": "administrativo",
-    "[doc_type = administrativo]": "administrativo",
-    "[doc_type=tecnico]": "tecnico",
-    "[doc_type = tecnico]": "tecnico",
-}
-
-
-def extract_doc_type_override(text: str) -> tuple[str, str | None]:
-    """
-    Extrae una posible selección de tipo de documento desde la pregunta.
-    Permite que el usuario indique explícitamente el tipo de documento (administrativo o técnico)
-
-    Args:
-        text (str): texto de la pregunta que puede contener un marcador de tipo de documento.
-
-    Returns:
-        tuple[str, str | None]: Una tupla con el texto de la pregunta limpio de marcadores y el tipo de documento indicado ("administrativo" o "tecnico") o None si no se indicó ningún tipo.
-    """
-
-    cleaned = (text or "").strip()
-    lower_text = cleaned.lower()
-
-    for marker in DOC_TYPE_MARKERS:
-        pos = lower_text.find(marker)
-        if pos >= 0:
-            cleaned = (
-                cleaned[:pos]
-                + " "
-                + cleaned[pos + len(marker):]
-            ).strip()
-            return cleaned, None
-
-    return cleaned, None
 
 async def rag_answer(
     question: str,
@@ -283,6 +85,7 @@ async def rag_answer(
     on_status=None,
     user_id: int | None = None,
     lang: str = "es",
+    conversation_id: int | None = None,
 ) -> dict[str, Any]:
     """
     Procesa una pregunta usando el sistema RAG y guarda la consulta en BD.
@@ -311,7 +114,6 @@ async def rag_answer(
         QueryCancelledError: Si should_cancel retorna True durante el procesamiento.
     """
 
-    question, _legacy_doc_type = extract_doc_type_override(question)
     invalid = validate_question(question, lang=lang)
 
     if invalid:
@@ -319,7 +121,15 @@ async def rag_answer(
 
     start = time.perf_counter()
     data: dict[str, Any]
-    query_profile, retrieval_k = detect_guided_query_profile(question)
+    query_profile, retrieval_k = _query_profile(question)
+    prior_questions = []
+    opening = None
+    if conversation_id is not None:
+        owned = Consulta.query.filter_by(user_id=user_id)
+        opening = owned.filter_by(id=conversation_id, conversation_id=None).first()
+        recent = owned.filter_by(conversation_id=conversation_id).order_by(Consulta.id.desc()).limit(2).all()
+        prior_questions = [item.pregunta[:500] for item in [opening, *reversed(recent)] if item]
+    conversation_topic = opening.conversation_topic if opening else extract_conversation_topic(question)
 
     async def _run_query() -> dict[str, Any]:
         """
@@ -339,6 +149,8 @@ async def rag_answer(
             query_profile=query_profile,
             retrieval_k=retrieval_k,
             min_similarity=QUESTION_MIN_SIMILARITY,
+            conversation_topic=conversation_topic,
+            **({"prior_questions": prior_questions} if prior_questions else {}),
         )
 
     try:
@@ -361,7 +173,10 @@ async def rag_answer(
     data.setdefault("execution_device", get_ollama_execution_device())
 
     # Guardado en BBDD
-    try_persist(question, data, elapsed, user_id=user_id)
+    data["consulta_id"] = try_persist(
+        question, data, elapsed, user_id=user_id,
+        **({"conversation_id": conversation_id} if conversation_id is not None else {}),
+    )
     data["elapsed_s"] = round(elapsed, 4)
 
     # Mejor chunk (ranking 1) para el front
@@ -468,7 +283,10 @@ def validate_question(question: str, lang: str = "es") -> dict[str, Any] | None:
 
     return None
 
-def try_persist(question: str, data: dict[str, Any], elapsed: float, user_id: int | None = None) -> None:
+def try_persist(
+    question: str, data: dict[str, Any], elapsed: float, user_id: int | None = None,
+    *, conversation_id: int | None = None,
+) -> int | None:
     """
     Intenta guardar una consulta en la base de datos con manejo de errores.
     Envuelve la función persist_consulta en un try-catch para evitar que
@@ -481,18 +299,22 @@ def try_persist(question: str, data: dict[str, Any], elapsed: float, user_id: in
         user_id: ID del usuario que realizó la consulta. Si None, usa current_user.
 
     Returns:
-        None: La función no retorna valor. Los errores se loggean.
+        ID de la consulta guardada, o None si no se pudo guardar.
     """
 
     try:
-        persist_consulta(question, data, elapsed, user_id=user_id)
+        return persist_consulta(question, data, elapsed, user_id=user_id, conversation_id=conversation_id)
 
     except Exception:
         logger.exception("No se pudo guardar la consulta en BBDD")
         db.session.rollback()
+        return None
 
 
-def persist_consulta(question: str, data: dict[str, Any], elapsed: float, user_id: int | None = None) -> None:
+def persist_consulta(
+    question: str, data: dict[str, Any], elapsed: float, user_id: int | None = None,
+    *, conversation_id: int | None = None,
+) -> int | None:
     """
     Guarda una consulta completa en la base de datos con todos sus metadatos.
     Crea una entidad Consulta con la pregunta, respuesta, tiempo de procesamiento,
@@ -506,7 +328,7 @@ def persist_consulta(question: str, data: dict[str, Any], elapsed: float, user_i
         user_id: ID del usuario que realizó la consulta. Si es None, usa current_user.
 
     Returns:
-        None: Los datos se guardan en la base de datos.
+        ID de la consulta guardada, o None si no hay un usuario asociado.
 
     Raises:
         Exception: Si ocurre un error durante el guardado (se propaga desde try_persist).
@@ -518,11 +340,16 @@ def persist_consulta(question: str, data: dict[str, Any], elapsed: float, user_i
     if owner_id is None and current_user and getattr(current_user, "is_authenticated", False):
         owner_id = int(current_user.id)
 
-    if owner_id is not None:
-        Consulta.from_rag_result(
-            user_id=int(owner_id),
-            question=question,
-            data=data,
-            elapsed=elapsed,
-        )
-        db.session.commit()
+    if owner_id is None:
+        return None
+
+    consulta = Consulta.from_rag_result(
+        user_id=int(owner_id),
+        question=question,
+        data=data,
+        elapsed=elapsed,
+    )
+    consulta.conversation_id = conversation_id
+    consulta_id = consulta.id
+    db.session.commit()
+    return consulta_id

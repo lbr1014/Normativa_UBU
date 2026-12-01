@@ -476,7 +476,9 @@ def extract_native_page_text(pdf_path: Path, page_number: int) -> str:
         reader = PdfReader(str(pdf_path))
         if page_number < 1 or page_number > len(reader.pages):
             return ""
-        return reader.pages[page_number - 1].extract_text() or ""
+        page = reader.pages[page_number - 1]
+        layout_text = page.extract_text(extraction_mode="layout") or ""
+        return layout_text if layout_text.strip() else page.extract_text() or ""
     except (OSError, PdfReadError, ValueError, TypeError, AttributeError) as exc:
         logger.info("No se pudo extraer texto nativo de %s página %s: %s", pdf_path.name, page_number, exc)
         return ""
@@ -500,11 +502,16 @@ def markdown_to_blocks(markdown: str, page_number: int, source: str) -> list[Mar
             blocks.append(MarkdownBlock(text=text, page_number=page_number, kind="paragraph", source=source, position=position))
             position += 1
 
-    for raw_line in (markdown or "").splitlines():
+    text = markdown or ""
+    if source == "native":
+        text = re.sub(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=[a-zá-ú])", "", text)
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
             flush_paragraph()
             continue
+        if source == "native" and re.match(r"^Art[ií]culo\s+\d+", line, re.IGNORECASE):
+            line = f"## {line}"
         if line.startswith(("#", "-", "*", "|", ">", "<")) or re.match(r"^\d+[\).]\s+", line):
             flush_paragraph()
             kind = "heading" if line.startswith("#") else "table" if line.startswith("|") else "list" if line.startswith(("-", "*")) or re.match(r"^\d+[\).]\s+", line) else "block"
