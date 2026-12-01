@@ -1,61 +1,3 @@
-/* =========================
-   EFECTO LUZ 
-   ========================= */
-
-function initLightEffect(selector = ".luz") {
-  function updateEffectFromPoint(clientX, clientY) {
-    const target = document.elementFromPoint(clientX, clientY);
-    const el = target?.closest?.(selector);
-    if (!el) return;
-
-    const rect = el.getBoundingClientRect();
-    const x = ((clientX - rect.left) / rect.width) * 100;
-    const y = ((clientY - rect.top) / rect.height) * 100;
-
-    el.style.setProperty("--x", `${x}%`);
-    el.style.setProperty("--y", `${y}%`);
-  }
-
-  document.addEventListener("mousemove", function (e) {
-    const el = e.target.closest(selector);
-    if (!el) return;
-
-    const rect = el.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 100;
-    const y = ((e.clientY - rect.top) / rect.height) * 100;
-
-    el.style.setProperty("--x", `${x}%`);
-    el.style.setProperty("--y", `${y}%`);
-  });
-
-  document.addEventListener("touchstart", function (e) {
-    const touch = e.touches?.[0];
-    if (!touch) return;
-    updateEffectFromPoint(touch.clientX, touch.clientY);
-  }, { passive: true });
-
-  document.addEventListener("touchmove", function (e) {
-    const touch = e.touches?.[0];
-    if (!touch) return;
-    updateEffectFromPoint(touch.clientX, touch.clientY);
-  }, { passive: true });
-}
-
-function syncProfilePreferences() {
-  if (!window.profilePreferences) return;
-
-  document.body.setAttribute("data-theme", "light");
-  document.documentElement.setAttribute("data-bs-theme", "light");
-}
-
-document.addEventListener("DOMContentLoaded", function () {
-  syncProfilePreferences();
-});
-
-/* =========================
-   MODAL CHUNKS
-   ========================= */
-
 function initChunksModal() {
 
   const chunksModal = document.getElementById("chunksModal");
@@ -82,74 +24,6 @@ function initChunksModal() {
   });
 
 }
-
-/* =========================
-   MODAL RESPUESTA HISTORIAL
-   ========================= */
-
-function initHistoryAnswerModal() {
-  const answerModal = document.getElementById("answerModal")
-  if (!answerModal) return
-
-  const answerModalInstance = window.bootstrap
-    ? window.bootstrap.Modal.getOrCreateInstance(answerModal)
-    : null
-
-  function renderAnswerFromCard(card) {
-    const consultaId = card?.getAttribute("data-consulta-id")
-    const question = card?.getAttribute("data-question") || ""
-    const source = document.getElementById(`answer-content-${consultaId}`)
-    const body = document.getElementById("answer-modal-body")
-    const questionNode = document.getElementById("answer-modal-question")
-
-    if (questionNode) questionNode.textContent = question
-    if (!source || !body) return
-
-    let answer = ""
-    try {
-      answer = JSON.parse(source.textContent || "\"\"")
-    } catch {
-      answer = source.textContent || ""
-    }
-
-    if (window.pythiaRenderMarkdown) {
-      window.pythiaRenderMarkdown(body, answer)
-    } else {
-      body.textContent = answer
-    }
-  }
-
-  document.querySelectorAll(".history-card-answer-button").forEach((trigger) => {
-    trigger.addEventListener("click", function () {
-      renderAnswerFromCard(trigger)
-      answerModalInstance?.show()
-    })
-  })
-
-  answerModal.addEventListener("hidden.bs.modal", function () {
-    const body = document.getElementById("answer-modal-body")
-    const questionNode = document.getElementById("answer-modal-question")
-    if (body) body.innerHTML = ""
-    if (questionNode) questionNode.textContent = ""
-  })
-}
-
-function initHistoryCardSelection() {
-  document.querySelectorAll(".history-card-select-trigger").forEach((trigger) => {
-    trigger.addEventListener("click", function (event) {
-      event.preventDefault()
-      const card = trigger.closest(".history-query-card")
-      const checkbox = card?.querySelector(".user-row-checkbox")
-      if (!checkbox) return
-      checkbox.checked = !checkbox.checked
-      checkbox.dispatchEvent(new Event("change", { bubbles: true }))
-    })
-  })
-}
-
-/* =========================
-   BORRADO
-   ========================= */
 
 function initDeleteModal(modalId = "deleteConfirmModal") {
 
@@ -226,17 +100,6 @@ function initAdminUserSelection() {
   updateBulkState()
 }
 
-function enforceLightTheme() {
-  const body = document.body;
-  const root = document.documentElement;
-
-  if (!body) return;
-
-  localStorage.removeItem("pythia_theme");
-  body.setAttribute("data-theme", "light");
-  root.setAttribute("data-bs-theme", "light");
-}
-
 function initBootstrapTooltips() {
   if (!window.bootstrap?.Tooltip) return
 
@@ -245,43 +108,7 @@ function initBootstrapTooltips() {
   })
 }
 
-function initProfileImagePreview() {
-  const input = document.querySelector("[data-preview-target]")
-  if (!input) return
-
-  const preview = document.getElementById(input.dataset.previewTarget)
-  if (!preview) return
-
-  input.addEventListener("change", function () {
-    const file = input.files?.[0]
-    if (!file) return
-
-    const reader = new FileReader()
-    reader.addEventListener("load", function () {
-      preview.innerHTML = ""
-      const image = document.createElement("img")
-      image.src = reader.result
-      image.alt = input.labels?.[0]?.textContent || "Perfil"
-      preview.appendChild(image)
-    })
-    reader.readAsDataURL(file)
-  })
-}
-
-initLightEffect();
-
 initChunksModal();
-
-initHistoryAnswerModal();
-
 initDeleteModal();
-
 initAdminUserSelection();
-
-enforceLightTheme();
-
 initBootstrapTooltips();
-
-initHistoryCardSelection();
-
-initProfileImagePreview();

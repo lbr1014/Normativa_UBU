@@ -1,0 +1,77 @@
+{% set history_url = url_for('main.pag_principal', history_user=history_user) %}
+<aside class="ubu-history" aria-label="{{ t('chat.history_sidebar') }}">
+  <details id="chat-history" open>
+    <summary class="ubu-history-toggle" title="{{ t('chat.history_toggle') }}">
+      <i class="bi bi-layout-sidebar" aria-hidden="true"></i>
+      <span>{{ t('chat.history_sidebar') }}</span>
+    </summary>
+    <div class="ubu-history-content">
+      <a class="btn ubu-history-new" href="{{ history_url }}">
+        <i class="bi bi-plus-lg" aria-hidden="true"></i> {{ t('chat.history_new') }}
+      </a>
+
+      {% if current_user.is_admin %}
+        <form class="ubu-history-filter" method="get" action="{{ url_for('main.pag_principal') }}">
+          <label class="form-label" for="history-user">{{ t('chat.history_scope') }}</label>
+          <div class="ubu-history-filter-controls">
+            <select class="form-select form-select-sm" id="history-user" name="history_user">
+              <option value="{{ current_user.id }}"{% if history_user == current_user.id|string %} selected{% endif %}>{{ t('chat.history_mine') }}</option>
+              <option value="all"{% if history_user == 'all' %} selected{% endif %}>{{ t('chat.history_all') }}</option>
+              {% for user in history_users if user.id != current_user.id %}
+                <option value="{{ user.id }}"{% if history_user == user.id|string %} selected{% endif %}>{{ user.nombre }} ({{ user.email }})</option>
+              {% endfor %}
+            </select>
+            <button type="submit" class="btn btn-sm btn-outline-secondary">{{ t('common.filter') }}</button>
+          </div>
+        </form>
+      {% endif %}
+
+      {% if history %}
+        <nav class="ubu-history-list" aria-label="{{ t('history.title') }}">
+          <ul>
+            {% for consultation in history %}
+              {% set chat_title = consultation.conversation_topic or t('chat.untitled') %}
+              <li>
+                <a href="{{ url_for('main.pag_principal', history_user=history_user, page=history_page, consulta=consultation.id) }}"
+                   {% if selected and selected.id == consultation.id %}aria-current="page"{% endif %}>
+                  <span class="ubu-history-question">{{ chat_title }}</span>
+                  {% if history_user == 'all' %}
+                    <small>{{ consultation.user.nombre }}</small>
+                  {% endif %}
+                </a>
+                {% if consultation.user_id == current_user.id %}
+                  <form id="delete-chat-{{ consultation.id }}" method="post"
+                        action="{{ url_for('main.delete_conversation', conversation_id=consultation.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="history_user" value="{{ history_user or '' }}">
+                    <input type="hidden" name="page" value="{{ history_page }}">
+                    {% if selected %}<input type="hidden" name="selected" value="{{ selected.id }}">{% endif %}
+                    <button class="ubu-history-delete" type="button" data-bs-toggle="modal"
+                            data-bs-target="#deleteConfirmModal" data-form-id="delete-chat-{{ consultation.id }}"
+                            data-item-name="{{ chat_title }}"
+                            aria-label="{{ t('chat.delete') }}: {{ chat_title }}" title="{{ t('chat.delete') }}">
+                      <i class="bi bi-trash" aria-hidden="true"></i>
+                    </button>
+                  </form>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        </nav>
+      {% else %}
+        <p class="ubu-history-empty">{{ t('history.empty') }}</p>
+      {% endif %}
+
+      {% if history_page > 1 or history_page < history_total_pages %}
+        <nav class="ubu-history-pagination" aria-label="{{ t('history.title') }}">
+          {% if history_page > 1 %}
+            <a href="{{ url_for('main.pag_principal', history_user=history_user, page=history_page - 1) }}">{{ t('common.previous') }}</a>
+          {% endif %}
+          {% if history_page < history_total_pages %}
+            <a href="{{ url_for('main.pag_principal', history_user=history_user, page=history_page + 1) }}">{{ t('common.next') }}</a>
+          {% endif %}
+        </nav>
+      {% endif %}
+    </div>
+  </details>
+</aside>

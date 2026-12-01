@@ -1,0 +1,30 @@
+<details class="ubu-trace" data-chat-trace hidden>
+  <summary>{{ t("chat.trace") }}</summary>
+  <ol class="ubu-trace-list" data-trace-list></ol>
+  <template data-trace-item>
+    <li>
+      <details>
+        <summary>
+          <span data-trace-title></span>
+          <span class="ubu-trace-status" data-trace-status
+                data-cited="{{ t('chat.trace_cited') }}"
+                data-context="{{ t('chat.trace_context') }}"></span>
+        </summary>
+        <p data-trace-location></p>
+        <pre data-trace-text></pre>
+        <details>
+          <summary>{{ t("chat.trace_metadata") }}</summary>
+          <pre data-trace-metadata></pre>
+        </details>
+      </details>
+    </li>
+  </template>
+  {% if turn is defined %}
+    <script type="application/json" data-saved-trace>{{ (turn.fragmentos or [])|tojson }}</script>
+  {% endif %}
+  <span hidden data-trace-labels
+        data-chunk="{{ t('chat.trace_fragment') }}"
+        data-score="{{ t('chat.trace_similarity') }}"
+        data-page="{{ t('chat.trace_page') }}"
+        data-segment="{{ t('chat.trace_segment') }}"></span>
+</details>

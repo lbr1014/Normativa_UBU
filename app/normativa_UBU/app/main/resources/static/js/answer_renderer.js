@@ -180,7 +180,7 @@
     return blocks.join("");
   }
 
-  window.pythiaRenderMarkdown = function (target, markdown) {
+  window.ubuRenderMarkdown = function (target, markdown) {
     if (!target) return;
     target.innerHTML = renderMarkdown(markdown);
   };

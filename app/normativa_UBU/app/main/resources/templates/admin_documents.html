@@ -9,7 +9,8 @@
 {% endblock %}
 
 {% block content %}
-  <div class="documents-page py-4 py-md-5">
+  <div class="documents-page">
+    <div class="ubu-page-heading"><h1>{{ t("nav.manage_documents") }}</h1></div>
     <div class="admin-users-layout documents-admin-layout">
       <aside class="upload-card admin-user-form-card documents-upload-panel">
         <div class="documents-manage-banner">
@@ -288,6 +289,10 @@
                                  class="btn btn-sm btn-outline-light">
                                 {{ t("docs.download_markdown") }}
                               </a>
+                              <button type="submit" form="markdownForm" name="doc_id" value="{{ d.id }}"
+                                      class="btn btn-sm btn-outline-light">
+                                {{ t("docs.regenerate_markdown") }}
+                              </button>
                             {% endif %}
                           </div>
                         </td>

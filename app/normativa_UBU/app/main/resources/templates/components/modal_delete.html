@@ -25,11 +25,16 @@
       </div>
 
       <div class="modal-body delete-modal-body">
+        {% if delete_message %}
+          <p>{{ delete_message }}</p>
+          <p class="delete-modal-file mb-0 text-break" id="deleteItemName"></p>
+        {% else %}
         <p class="delete-modal-question"
            data-delete-template="{{ t('modal.delete_question', item='__ITEM__') }}">
           {{ t("modal.delete_question", item="") }}
           <span class="delete-modal-file" id="deleteItemName"></span>
         </p>
+        {% endif %}
       </div>
 
       <div class="modal-footer delete-modal-footer border-0">

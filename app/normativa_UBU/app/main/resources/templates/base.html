@@ -3,96 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}{{ t("app.default_title") }}{% endblock %}</title>
+    <title>{% block title %}Universidad de Burgos{% endblock %} &middot; Documentación UBU</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/1.11.3/font/bootstrap-icons.min.css') }}">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css" integrity="sha384-eyrYgcjChmzD338JTHFZssgJHOqqOZbajet8yZpCw8ESroLDi28BarMEKCImNGHC" crossorigin="anonymous">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/estilos.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/luz.css') }}">
     {% block styles %}{% endblock %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/ubu.css') }}">
 </head>
 <body data-theme="light" data-endpoint="{{ request.endpoint }}" data-is-admin="{{ '1' if current_user.is_authenticated and current_user.is_admin else '0' }}">
 {% include "components/app_header.html" %}
 
-  {% set breadcrumb_items = [] %}
-  {% if request.endpoint == 'main.pag_principal' %}
-    {% set breadcrumb_items = [{"label": t("nav.home")}] %}
-  {% elif request.endpoint == 'main.historial' %}
-    {% set breadcrumb_items = [
-      {"label": t("nav.home"), "url": url_for('main.pag_principal')},
-      {"label": t("history.title")}
-    ] %}
-  {% elif request.endpoint == 'main.edit_user' %}
-    {% set breadcrumb_items = [
-      {"label": t("nav.home"), "url": url_for('main.pag_principal')},
-      {"label": t("user.edit_title")}
-    ] %}
-  {% elif request.endpoint == 'main.stats_page' %}
-    {% set breadcrumb_items = [
-      {"label": t("nav.home"), "url": url_for('main.pag_principal')},
-      {"label": t("stats.page_title")}
-    ] %}
-  {% elif request.endpoint == 'admin.documents_list_page' %}
-    {% set breadcrumb_items = [
-      {"label": t("nav.home"), "url": url_for('main.pag_principal')},
-      {"label": t("docs.manage_title")}
-    ] %}
-  {% elif request.endpoint == 'admin.users' %}
-    {% set breadcrumb_items = [
-      {"label": t("nav.home"), "url": url_for('main.pag_principal')},
-      {"label": t("users.title")}
-    ] %}
-  {% elif request.endpoint == 'admin.create_user' %}
-    {% set breadcrumb_items = [
-      {"label": t("nav.home"), "url": url_for('main.pag_principal')},
-      {"label": t("users.title"), "url": url_for('admin.users')},
-      {"label": t("admin.create_user_title")}
-    ] %}
-  {% elif request.endpoint == 'rag.rag_page' %}
-    {% set breadcrumb_items = [
-      {"label": t("nav.home"), "url": url_for('main.pag_principal')},
-      {"label": t("rag.page_title")}
-    ] %}
-  {% elif request.endpoint == 'rag.model_comparison_page' %}
-    {% set breadcrumb_items = [
-      {"label": t("nav.home"), "url": url_for('main.pag_principal')},
-      {"label": t("rag.page_title"), "url": url_for('rag.rag_page')},
-      {"label": t("model_stats.page_title")}
-    ] %}
-  {% elif request.endpoint == 'auth.login' %}
-    {% set breadcrumb_items = [{"label": t("auth.login_title")}] %}
-  {% elif request.endpoint == 'auth.singup' %}
-    {% set breadcrumb_items = [{"label": t("auth.signup_title")}] %}
-  {% elif request.endpoint == 'auth.forgot_password' %}
-    {% set breadcrumb_items = [
-      {"label": t("auth.login_title"), "url": url_for('auth.login')},
-      {"label": t("auth.forgot_password_title")}
-    ] %}
-  {% elif request.endpoint == 'auth.reset_password' %}
-    {% set breadcrumb_items = [
-      {"label": t("auth.login_title"), "url": url_for('auth.login')},
-      {"label": t("auth.reset_password_title")}
-    ] %}
-  {% endif %}
-
-  {% if breadcrumb_items %}
-    <nav aria-label="breadcrumb" class="app-breadcrumb-shell">
-      <ol class="breadcrumb app-breadcrumb mb-0">
-        {% for item in breadcrumb_items %}
-          {% if item.url and not loop.last %}
-            <li class="breadcrumb-item">
-              <a href="{{ item.url }}">{{ item.label }}</a>
-            </li>
-          {% else %}
-            <li class="breadcrumb-item{% if loop.last %} active{% endif %}"{% if loop.last %} aria-current="page"{% endif %}>
-              {{ item.label }}
-            </li>
-          {% endif %}
-        {% endfor %}
-      </ol>
-    </nav>
-  {% endif %}
 
   <main class="app-main-shell {% block main_content_class %}{% endblock %}">
     <div class="{% block page_width_class %}app-page-width{% endblock %}">
@@ -111,33 +32,19 @@
     </div>
   </main>
 
-  {% if current_user.is_authenticated %}
-    <button
-      type="button"
-      class="btn btn-primary rounded-circle shadow-lg pythia-help-fab"
-      id="pythia-tour-fab"
-      aria-label="{{ t('tutorial.fab_tooltip') }}"
-      title="{{ t('tutorial.fab_tooltip') }}"
-      data-bs-toggle="tooltip"
-      data-bs-placement="left"
-    >
-      <i class="bi bi-question-lg" aria-hidden="true"></i>
-    </button>
-  {% endif %}
+
   <script>
-    window.PYTHIA_I18N = {{ client_translations|tojson }};
-    window.pythiaTranslate = function(key, params) {
-      const template = window.PYTHIA_I18N?.[key] || key;
+    window.UBU_I18N = {{ client_translations|tojson }};
+    window.ubuTranslate = function(key, params) {
+      const template = window.UBU_I18N?.[key] || key;
       if (!params) return template;
       return template.replace(/\{(\w+)\}/g, (_, token) => params[token] ?? `{${token}}`);
     };
   </script>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" integrity="sha384-C6RzsynM9kWDrMNeT87bh95OGNyZPhcTNXj1NW7RuBCsyN/o0jlpcV8Qyq46cDfL" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js" integrity="sha384-BhR06AMz62Xn0o53z8itVS1vw4JslNckRFgOTa6/Dob0Agdmbbh8Dr9sDO2h18TO" crossorigin="anonymous"></script>
   <script src="{{ url_for('static', filename='js/answer_renderer.js', v='20260504-markdown') }}"></script>
   <script src="{{ url_for('static', filename='js/functionalities.js') }}"></script>
-  <script src="{{ url_for('static', filename='js/tutorials.js', v='20260521-driverjs') }}"></script>
-  <div id="pythia-toast-container" class="toast-container position-fixed bottom-0 end-0 p-3"></div>
+  <div id="ubu-toast-container" class="toast-container position-fixed bottom-0 end-0 p-3"></div>
   {% block scripts %}{% endblock %}
 </body>
 </html>

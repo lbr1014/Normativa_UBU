@@ -16,7 +16,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let activeJob = null;
 
   function tr(key, params) {
-    return window.pythiaTranslate ? window.pythiaTranslate(key, params) : key;
+    return window.ubuTranslate ? window.ubuTranslate(key, params) : key;
   }
 
   function errorSuffix(error) {
@@ -102,7 +102,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function showToast(title, message, variant = "success") {
-    const container = document.getElementById("pythia-toast-container");
+    const container = document.getElementById("ubu-toast-container");
     if (!container || !window.bootstrap?.Toast) return;
 
     const toastEl = document.createElement("div");
@@ -377,7 +377,7 @@ document.addEventListener("DOMContentLoaded", () => {
       setUIRunning(tr("markdown.starting_ui"));
       const data = await fetchJson(markdownForm.action, {
         method: "POST",
-        body: new FormData(markdownForm),
+        body: new FormData(markdownForm, event.submitter),
       });
 
       if (!data.job_id) {

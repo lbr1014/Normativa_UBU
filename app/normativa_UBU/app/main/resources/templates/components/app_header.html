@@ -1,129 +1,27 @@
-{% set guest_title = header_guest_title if header_guest_title is defined else (titulo or t("app.welcome")) %}
-{% set guest_subtitle = header_guest_subtitle if header_guest_subtitle is defined else (autor or "") %}
-{% set show_guest_auth_links = header_guest_show_auth_links if header_guest_show_auth_links is defined else false %}
-{% set force_guest_header = header_force_guest if header_force_guest is defined else false %}
-{% set show_guest_logo = header_guest_show_logo if header_guest_show_logo is defined else true %}
-{% set show_guest_text = header_guest_show_text if header_guest_show_text is defined else true %}
-{% set header_variant = header_variant if header_variant is defined else "" %}
-{% set show_authenticated_header = current_user.is_authenticated and not force_guest_header %}
-
-<header class="main-header shadow-sm{% if header_variant %} {{ header_variant }}{% endif %}">
-  <div class="container-fluid px-3 px-lg-4">
-    <nav class="navbar navbar-expand-lg app-navbar py-2{% if show_authenticated_header %} app-navbar-auth{% endif %}">
-      {% if show_authenticated_header %}
-        <div class="user-info">
-          <div class="user-summary">
-            <p class="welcome mb-0">{{ t("nav.hello", name=current_user.nombre) }}</p>
-            {% if current_user.is_admin %}
-              <span class="app-badge admin">{{ t("nav.admin") }}</span>
-            {% else %}
-              <span class="app-badge user">{{ t("nav.user") }}</span>
-            {% endif %}
-          </div>
-          <p class="last-login mb-0">
-            {{ t("nav.last_login") }}
-            {% if current_user.last_login %}
-              {{ current_user.last_login.strftime("%d/%m/%Y %H:%M:%S") }}
-            {% else %}
-              -
-            {% endif %}
-          </p>
-        </div>
-        <div class="app-header-wordmark" aria-label="UBU">
-          <a {% if request.endpoint != 'main.pag_principal' %} href="{{ url_for('main.pag_principal') }}"{% endif %}>
-            <img id="nav-logo-home" src="{{ url_for('static', filename='img/UBU_letras.png') }}" alt="UBU" class="logo-header logo-header-letters">
-          </a>
-        </div>
+{% macro nav_link(endpoint, label, active) %}
+  <a href="{{ url_for(endpoint) }}"{% if active %} aria-current="page"{% endif %}>{{ label }}</a>
+{% endmacro %}
+<header class="ubu-header">
+  <div class="ubu-header-inner">
+    <a class="ubu-brand" href="{{ url_for('main.inicio') }}">
+      <img src="{{ url_for('static', filename='img/UBU_logo.png') }}" alt="Universidad de Burgos">
+      <span>Documentación UBU</span>
+    </a>
+    <nav class="ubu-nav" aria-label="{{ t('nav.home') }}">
+      {% if current_user.is_authenticated %}
+        {{ nav_link('main.pag_principal', t('chat.title'), request.endpoint == 'main.pag_principal') }}
+        {% if current_user.is_admin %}
+          {{ nav_link('admin.documents_list_page', t('nav.manage_documents'), request.endpoint in ['admin.documents_list_page', 'admin.view_document']) }}
+          {{ nav_link('admin.users', t('nav.manage_users'), request.endpoint in ['admin.users', 'admin.create_user']) }}
+        {% endif %}
+        <form method="post" action="{{ url_for('auth.logout') }}">
+          {{ logout_form.hidden_tag() }}
+          <button type="submit" class="btn ubu-logout">{{ t('nav.logout') }}</button>
+        </form>
       {% else %}
-        <div class="navbar-brand app-brand me-0 app-brand-static" aria-current="page">
-          {% if show_guest_logo %}
-            <a {% if request.endpoint != 'main.inicio' %} href="{{ url_for('main.inicio') }}"{% endif %}>
-              <img src="{{ url_for('static', filename='img/UBU_letras.png') }}" alt="UBU" class="logo-header logo-header-letters">
-            </a>
-          {% endif %}
-          {% if show_guest_text %}
-            <div class="user-info">
-              <p class="welcome mb-0"><strong>{{ guest_title }}</strong></p>
-              <p class="home-author mb-0">{{ guest_subtitle }}</p>
-            </div>
-          {% endif %}
-        </div>
-      {% endif %}
-
-      {% if show_authenticated_header %}
-        <button class="navbar-toggler border-0 shadow-none app-navbar-toggler" id="nav-open-menu" type="button" data-bs-toggle="offcanvas" data-bs-target="#mainNavbar" aria-controls="mainNavbar" aria-expanded="false" aria-label="{{ t('nav.open_menu') }}">
-          <span class="navbar-toggler-icon"></span>
-        </button>
-      {% elif show_guest_auth_links %}
-        <div class="guest-header-actions">
-          <a href="{{ url_for('auth.login') }}" class="btn btn-light btn-header">{{ t("landing.login") }}</a>
-          <a href="{{ url_for('auth.singup') }}" class="btn btn-outline-light btn-header">{{ t("landing.signup") }}</a>
-        </div>
+        {{ nav_link('auth.login', t('auth.login_title'), request.endpoint == 'auth.login') }}
+        {{ nav_link('auth.singup', t('auth.signup_title'), request.endpoint == 'auth.singup') }}
       {% endif %}
     </nav>
   </div>
 </header>
-
-{% if show_authenticated_header %}
-  <div class="offcanvas offcanvas-end app-navbar-offcanvas" tabindex="-1" id="mainNavbar" aria-labelledby="mainNavbarLabel">
-    <div class="offcanvas-header">
-      <div>
-        <h5 class="offcanvas-title mb-0" id="mainNavbarLabel">{{ t("nav.settings") }}</h5>
-        <p class="offcanvas-subtitle mb-0">{{ t("nav.open_menu") }}</p>
-      </div>
-      <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="{{ t('common.close') }}"></button>
-    </div>
-    <div class="offcanvas-body">
-      <div class="d-grid mb-3">
-        <button type="button" class="btn app-menu-action" id="pythia-tour-start">
-          <i class="bi bi-magic me-1" aria-hidden="true"></i>{{ t("nav.tutorial") }}
-        </button>
-      </div>
-      <ul class="navbar-nav justify-content-end flex-grow-1 pe-0 app-navbar-nav-mobile">
-        <li class="nav-item">
-          <a class="nav-link app-nav-link{% if request.endpoint == 'main.pag_principal' %} active{% endif %}" id="nav-home" href="{{ url_for('main.pag_principal') }}"{% if request.endpoint == 'main.pag_principal' %} aria-current="page"{% endif %}>{{ t("nav.home") }}</a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link app-nav-link{% if request.endpoint == 'main.historial' %} active{% endif %}" id="nav-history" href="{{ url_for('main.historial') }}"{% if request.endpoint == 'main.historial' %} aria-current="page"{% endif %}>{{ t("nav.query_history") }}</a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link app-nav-link{% if request.endpoint == 'main.edit_user' %} active{% endif %}" id="nav-profile" href="{{ url_for('main.edit_user') }}"{% if request.endpoint == 'main.edit_user' %} aria-current="page"{% endif %}>{{ t("nav.edit_user") }}</a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link app-nav-link{% if request.endpoint == 'main.stats_page' %} active{% endif %}" id="nav-stats" href="{{ url_for('main.stats_page') }}"{% if request.endpoint == 'main.stats_page' %} aria-current="page"{% endif %}>{{ t("nav.usage_stats") }}</a>
-        </li>
-        {% if current_user.is_admin %}
-          <li class="nav-item">
-            <a class="nav-link app-nav-link{% if request.endpoint == 'admin.documents_list_page' %} active{% endif %}" id="nav-docs" href="{{ url_for('admin.documents_list_page') }}"{% if request.endpoint == 'admin.documents_list_page' %} aria-current="page"{% endif %}>{{ t("nav.manage_documents") }}</a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link app-nav-link{% if request.endpoint == 'admin.users' %} active{% endif %}" id="nav-users" href="{{ url_for('admin.users') }}"{% if request.endpoint == 'admin.users' %} aria-current="page"{% endif %}>{{ t("nav.manage_users") }}</a>
-          </li>
-        {% endif %}
-      </ul>
-
-      <div class="app-mobile-panel mt-3">
-        <div class="mobile-nav-section">
-          <div class="offcanvas-section-label">{{ t("nav.internationalization") }}</div>
-          <div class="list-group app-offcanvas-group" id="nav-i18n">
-            {% for lang_code, lang_name in supported_languages.items() %}
-              <form method="POST" action="{{ url_for('set_language_route') }}" class="m-0">
-                {{ language_form.csrf_token }}
-                {{ language_form.lang(value=lang_code) }}
-                {{ language_form.next(value=(request.full_path if request.query_string else request.path)) }}
-                <button type="submit" class="list-group-item list-group-item-action{% if current_locale == lang_code %} active{% endif %}">
-                  {{ t("lang." ~ lang_code) }}
-                </button>
-              </form>
-            {% endfor %}
-          </div>
-        </div>
-
-        <form method="POST" action="{{ url_for('auth.logout') }}" class="m-0">
-          {{ logout_form.hidden_tag() }}
-          <button type="submit" class="btn app-menu-logout w-100 mt-3" id="nav-logout">{{ t("nav.logout") }}</button>
-        </form>
-      </div>
-    </div>
-  </div>
-{% endif %}
