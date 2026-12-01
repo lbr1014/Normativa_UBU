@@ -1,4 +1,4 @@
-﻿"""
+"""
 Autora: Lydia Blanco Ruiz
 Script para las rutas de administraciÃ³n, incluyendo gestiÃ³n de usuarios, documentos y procesos en segundo plano con estado y cancelaciÃ³n.
 """
@@ -60,7 +60,6 @@ from app.main.code.services.vector_update_state import send_update_finished_emai
 from ...model.documento import Documento
 from ...model.document_operation_state import DocumentOperationState
 from ...model.markdown_conversion_state import MarkdownConversionState
-from ...model.rag_evaluation_state import RAGEvaluationState
 from ...model.user import User
 from ...model.vector_update_state import VectorUpdateState
 from ...services.documentos import (
@@ -69,18 +68,12 @@ from ...services.documentos import (
     extract_document_title_from_markdown,
     extract_pdf_footer_date,
 )
-from ...services.evaluation.rag_evaluation_service import run_rag_evaluation
 from ...services.rag.PrototipoRAG import qdrant_delete_by_filename, qdrant_get_payloads
-try:
-    from ...services.rag.PrototipoRAG import index_documents_dir
-except ImportError:
-    from ...services.rag.PrototipoRAG import index_pliegos_dir as index_documents_dir
 from . import admin_bp
 
 MIMETYPE = "text/markdown; charset=utf-8"
 STALE_JOB_MESSAGE = "Proceso interrumpido por reinicio del servicio."
 ACTIVE_STATUSES = {"queued", "running"}
-RAG_EVAL_JOB_TYPE = "rag_evaluation"
 DOCUMENT_UPLOAD_JOB_TYPE = "document_upload"
 DOCUMENT_DELETE_JOB_TYPE = "document_delete"
 
@@ -190,7 +183,6 @@ def active_jobs_status() -> ResponseReturnValue:
     document = _latest_active(DocumentOperationState)
     markdown = _latest_active(MarkdownConversionState)
     vector = _latest_active(VectorUpdateState)
-    rag_eval = _latest_active(RAGEvaluationState)
 
     return jsonify(
         {
@@ -201,13 +193,11 @@ def active_jobs_status() -> ResponseReturnValue:
             ),
             "markdown": {"job_id": markdown.id, "status": markdown.status} if markdown else None,
             "vector": {"job_id": vector.id, "status": vector.status} if vector else None,
-            "rag_evaluation": {"job_id": rag_eval.id, "status": rag_eval.status} if rag_eval else None,
         }
     )
 
 USERS = "admin.users"
 DOCUMENTS = "admin.documents_list_page"
-DOC_TYPE_UNKNOWN = "unknown"
 DOC_MARKDOWN_YES = "yes"
 DOC_MARKDOWN_NO = "no"
 JOBS_ALREADY_FINISHED = "jobs.already_finished"
@@ -622,14 +612,14 @@ def create_user() -> ResponseReturnValue:
     return _render_users_page(form=form)
 
 
-def pliegos_dir() -> Path:
+def documents_dir() -> Path:
     """
-    Obtiene y garantiza la existencia del directorio de pliegos.
+    Obtiene y garantiza la existencia del directorio de documentos.
 
     Returns:
-        La ruta absoluta al directorio configurado para pliegos.
+        La ruta absoluta al directorio configurado para documentos.
     """
-    base = Path(current_app.config.get("DOCS_DIR", "/data/pliegos")).resolve()
+    base = Path(current_app.config.get("DOCS_DIR", "/data/documentos")).resolve()
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -638,7 +628,7 @@ def staged_uploads_dir() -> Path:
     """
     Obtiene el directorio temporal donde se dejan las subidas antes de procesarlas.
     """
-    base = pliegos_dir() / ".pending_uploads"
+    base = documents_dir() / ".pending_uploads"
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -651,8 +641,7 @@ def documentos_service() -> DocumentosService:
         Una instancia configurada de ``DocumentosService``.
     """
     return DocumentosService(
-        pliegos_dir(),
-        index_documents_dir=index_documents_dir,
+        documents_dir(),
         delete_chunks=qdrant_delete_by_filename,
         markdown_converter=convert_pdf_to_markdown,
     )
@@ -1026,6 +1015,13 @@ def convert_documents_to_markdown() -> ResponseReturnValue:
     if invalid:
         return invalid
 
+    doc_id = None
+    if "doc_id" in request.form:
+        doc_id = request.form.get("doc_id", type=int)
+        if doc_id is None or not 1 <= doc_id <= 2_147_483_647:
+            abort(404)
+        db.get_or_404(Documento, doc_id)
+
     lang = get_locale()
     job = MarkdownConversionState(
         status="queued",
@@ -1048,6 +1044,7 @@ def convert_documents_to_markdown() -> ResponseReturnValue:
         user_email=current_user.email,
         docs_url=documents_page_url(),
         lang=lang,
+        **({"doc_id": doc_id} if doc_id is not None else {}),
     )
 
     return jsonify({"job_id": job.id}), 202
@@ -1345,7 +1342,7 @@ def _handle_markdown_exception(app, job_id: int, user_email: str, docs_url: str,
         app.logger.exception("Error en markdown_async")
 
 
-def markdown_async(app, job_id: int, user_email: str, docs_url: str, lang: str = "es") -> None:
+def markdown_async(app, job_id: int, user_email: str, docs_url: str, lang: str = "es", *, doc_id: int | None = None) -> None:
     """
     Ejecuta en segundo plano la conversion de documentos a Markdown.
 
@@ -1373,12 +1370,22 @@ def markdown_async(app, job_id: int, user_email: str, docs_url: str, lang: str =
             db.session.commit()
             should_cancel, on_progress, on_current_doc, on_page_start = _build_markdown_callbacks(job, lang)
 
-            stats = documentos_service().convert_pending_to_markdown(
-                on_progress=on_progress,
-                on_current_doc=on_current_doc,
-                should_cancel=should_cancel,
-                on_page_start=on_page_start,
-            )
+            service = documentos_service()
+            if doc_id is None:
+                stats = service.convert_pending_to_markdown(
+                    on_progress=on_progress,
+                    on_current_doc=on_current_doc,
+                    should_cancel=should_cancel,
+                    on_page_start=on_page_start,
+                )
+            else:
+                doc = db.session.get(Documento, doc_id)
+                if doc is None:
+                    raise RuntimeError("El documento ya no existe.")
+                on_current_doc(doc.nombre)
+                page_callback = service._build_markdown_page_callback(on_page_start, 1, 1)
+                service.convert_document_to_markdown(doc, on_page_start=page_callback, force=True)
+                stats = {"converted": 1, "failed": 0, "skipped": 0, "total": 1}
 
             db.session.refresh(job)
             if job.cancel_requested:
@@ -1393,173 +1400,6 @@ def markdown_async(app, job_id: int, user_email: str, docs_url: str, lang: str =
                 _cancel_markdown_job(job, lang)
         except ADMIN_RECOVERABLE_ERRORS as exc:
             _handle_markdown_exception(app, job_id, user_email, docs_url, lang, exc)
-        finally:
-            db.session.remove()
-
-
-@admin_bp.post("/rag/evaluation/run")
-@login_required
-@admin_required
-def run_rag_evaluation_job() -> ResponseReturnValue:
-    """
-    Lanza la evaluaciÃ³n del RAG (ARES + RAGAS) en segundo plano.
-
-    Returns:
-        JSON con el job_id (si se solicita JSON) o redirecciÃ³n con flash.
-    """
-    invalid = _validate_post_action(json_response=wants_json_response())
-    if invalid:
-        return invalid
-
-    lang = get_locale()
-    job = RAGEvaluationState(status="queued", progress=0, cancel_requested=False, error=None)
-    job.set_message(translate_for(lang, JOBS_QUEUED_SHORT))
-    db.session.add(job)
-    db.session.commit()
-
-    app_obj = current_app._get_current_object()
-    submit_tracked(
-        executor,
-        job_type=RAG_EVAL_JOB_TYPE,
-        tracked_job_id=job.id,
-        fn=rag_evaluation_async,
-        app=app_obj,
-        job_id=job.id,
-        lang=lang,
-    )
-
-    if wants_json_response():
-        return jsonify({"job_id": job.id}), 202
-
-    flash("EvaluaciÃ³n del RAG encolada. Puedes consultar el estado desde el panel de jobs.", "info")
-    return redirect(url_for("main.historial"))
-
-
-@admin_bp.get("/rag/evaluation/status/<int:job_id>")
-@login_required
-@admin_required
-def rag_evaluation_status(job_id: int) -> ResponseReturnValue:
-    """
-    Devuelve el estado actual de un job de evaluaciÃ³n del RAG.
-
-    Args:
-        job_id (int): Identificador del job de evaluaciÃ³n del RAG.
-
-    Returns:
-        ResponseReturnValue: Respuesta JSON con el estado actual del job, incluyendo progreso, mensaje, error y rutas a los resultados si estÃ¡n disponibles.
-    """
-
-    job = db.session.get(RAGEvaluationState, job_id)
-    if not job:
-        abort(404)
-
-    boot_at = current_app.config.get("APP_BOOT_AT")
-    if _job_is_stale_since_boot(job, boot_at=boot_at):
-        _mark_job_as_stale(job)
-        db.session.commit()
-
-    return jsonify(
-        {
-            "status": job.status,
-            "progress": job.progress,
-            "message": localize_runtime_message(job.message),
-            "error": job.error,
-            "output_dir": job.output_dir,
-            "results_json_path": job.results_json_path,
-            "row_results_json_path": job.row_results_json_path,
-            "config_json_path": job.config_json_path,
-        }
-    )
-
-
-@admin_bp.get("/rag/evaluation/download/<int:job_id>/<string:artifact>")
-@login_required
-@admin_required
-def download_rag_evaluation_artifact(job_id: int, artifact: str) -> ResponseReturnValue:
-    """
-    Descarga un artefacto (archivo de resultados) generado por la evaluaciÃ³n del RAG.
-    Pueden ser:
-        - results
-        - rows
-        - config
-        - ares_questions
-        - ares_dataset_json
-        - ares_dataset_tsv
-
-    Args:
-        job_id (int): Identificador del job de evaluaciÃ³n del RAG.
-        artifact (str): Nombre del artefacto a descargar.
-
-    Returns:
-        ResponseReturnValue: Archivo para descargar o error 404/400 si no se encuentra o es una ruta no permitida.
-    """
-    job = db.get_or_404(RAGEvaluationState, job_id)
-    mapping = {
-        "results": job.results_json_path,
-        "rows": job.row_results_json_path,
-        "config": job.config_json_path,
-        "ares_questions": job.ares_questions_json_path,
-        "ares_dataset_json": job.ares_dataset_json_path,
-        "ares_dataset_tsv": job.ares_dataset_tsv_path,
-    }
-    path_raw = mapping.get(artifact)
-    if not path_raw:
-        abort(404)
-
-    data_dir = Path(current_app.config.get("DATA_DIR") or Path.cwd()).resolve()
-    file_path = Path(path_raw).resolve()
-    try:
-        file_path.relative_to(data_dir)
-    except ValueError:
-        abort(400)
-
-    if not file_path.exists():
-        abort(404)
-
-    return send_file(file_path, as_attachment=True)
-
-
-def rag_evaluation_async(*, app, job_id: int, lang: str) -> None:
-    """
-    Ejecuta la evaluaciÃ³n del RAG dentro de un contexto de aplicaciÃ³n Flask.
-
-    Args:
-        app: AplicaciÃ³n Flask activa.
-        job_id: Identificador del job de evaluaciÃ³n del RAG.
-        lang: CÃ³digo de idioma activo para mensajes traducidos.
-    """
-    with app.app_context():
-        try:
-            job = db.session.get(RAGEvaluationState, job_id)
-            if not job:
-                return
-
-            job.mark_running(message=translate_for(lang, "rag.evaluation.running"))
-            job.progress = 5
-            db.session.commit()
-
-            data_dir = Path(current_app.config.get("DATA_DIR") or Path.cwd())
-            job.progress = 15
-            db.session.commit()
-            artifacts = run_rag_evaluation(data_dir=data_dir)
-
-            job.progress = 95
-            job.output_dir = str(artifacts.output_dir)
-            job.results_json_path = str(artifacts.results_json_path)
-            job.row_results_json_path = str(artifacts.row_results_json_path)
-            job.config_json_path = str(artifacts.config_json_path)
-            job.ares_questions_json_path = str(artifacts.ares_questions_json_path)
-            job.ares_dataset_json_path = str(artifacts.ares_dataset_json_path)
-            job.ares_dataset_tsv_path = str(artifacts.ares_dataset_tsv_path)
-            job.mark_done(message="EvaluaciÃ³n finalizada.")
-            db.session.commit()
-        except Exception as exc:
-            db.session.rollback()
-            job = db.session.get(RAGEvaluationState, job_id)
-            if job:
-                current_app.logger.exception("Fallo en evaluaciÃ³n RAG job_id=%s", job_id)
-                job.mark_failed(exc, message="La evaluaciÃ³n del RAG ha fallado.")
-                db.session.commit()
         finally:
             db.session.remove()
 
@@ -2089,5 +1929,3 @@ def view_document(doc_id: int) -> ResponseReturnValue:
         abort(404)
 
     return send_file(pdf_path, as_attachment=False, download_name=doc.nombre, mimetype="application/pdf")
-
-

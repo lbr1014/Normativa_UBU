@@ -1,19 +1,15 @@
-﻿"""
+"""
 Autora: Lydia Blanco Ruiz
 Script para las rutas de consulta RAG, seguimiento de estado y cancelaciÃ³n de consultas.
 """
 
 import asyncio
-import json
-import re
-from collections import defaultdict
-from pathlib import Path
 
 from flask import (
     abort,
     current_app,
     jsonify,
-    render_template,
+    redirect,
     request,
     url_for,
 )
@@ -21,21 +17,18 @@ from flask.typing import ResponseReturnValue
 from flask_login import current_user, login_required
 
 from app.main.code.extensions import db
-from app.main.code.forms import EmptyForm, RAGDefaultQueryForm, RAGQueryForm
+from app.main.code.forms import EmptyForm, RAGQueryForm
 from app.main.code.inetrnacionalizacion.tarduccion import (
     get_locale,
     localize_runtime_message,
     t,
     translate_for,
 )
-from app.main.code.model.documento import Documento
-from app.main.code.model.rag_evaluation_state import RAGEvaluationState
+from app.main.code.model.consulta import Consulta
 from app.main.code.model.rag_query_state import RAGQueryState
-from app.main.code.services.documentos import extract_document_title_from_markdown, extract_pdf_footer_date
 from app.main.code.services.async_tasks import cancel_tracked, executor, submit_tracked
 from app.main.code.services.rag.PrototipoRAG import (
     QueryCancelledError,
-    get_rag_llm_model_choices,
     resolve_rag_llm_model,
 )
 from app.main.code.services.rag.service import rag_answer, validate_question
@@ -45,566 +38,8 @@ from . import rag_bp
 
 @rag_bp.get("/")
 @login_required
-def rag_page() -> str:
-    """
-    Muestra la pÃ¡gina de consulta RAG.
-
-    Returns:
-        Respuesta HTML con el formulario de consulta.
-    """
-    form = RAGQueryForm()
-    configure_model_choices(form)
-
-    default_form = RAGDefaultQueryForm()
-    configure_default_query_form(default_form)
-
-    usage_payload = build_model_usage_index_payload()
-    guided_documents = get_guided_document_cards()
-    return render_template(
-        "rag.html",
-        form=form,
-        default_form=default_form,
-        model_usage_payload=usage_payload,
-        guided_documents=guided_documents,
-    )
-
-
-@rag_bp.get("/evaluation/latest")
-@login_required
-def latest_rag_evaluation() -> ResponseReturnValue:
-    """
-    Devuelve el Ãºltimo resultado de evaluaciÃ³n del RAG ejecutado por un admin.
-
-    Returns:
-        JSON con el resumen de la Ãºltima evaluaciÃ³n RAG, o un error si no hay resultados disponibles o si ocurre un problema al leerlos.
-    """
-    job = (
-        RAGEvaluationState.query.filter(RAGEvaluationState.status == "done")
-        .order_by(RAGEvaluationState.finished_at.desc(), RAGEvaluationState.id.desc())
-        .first()
-    )
-    if not job or not job.results_json_path:
-        return jsonify({"error": t("rag.evaluation.no_results")}), 404
-
-    data_dir = Path(current_app.config.get("DATA_DIR") or Path.cwd()).resolve()
-    results_path = Path(job.results_json_path).resolve()
-    try:
-        results_path.relative_to(data_dir)
-    except ValueError:
-        return jsonify({"error": "Ruta de resultados invÃ¡lida."}), 400
-
-    if not results_path.exists():
-        return jsonify({"error": t("rag.evaluation.no_results")}), 404
-
-    try:
-        payload = json.loads(results_path.read_text(encoding="utf-8"))
-    except Exception:
-        return jsonify({"error": "No se pudieron leer los resultados."}), 500
-
-    return jsonify(
-        {
-            "job_id": job.id,
-            "finished_at": job.finished_at.isoformat() if job.finished_at else None,
-            "final_metrics": payload.get("final_metrics") or {},
-            "ragas_metrics": payload.get("ragas_metrics") or {},
-            "coseno_metrics": payload.get("coseno_metrics") or {},
-        }
-    )
-
-
-@rag_bp.get("/evaluation/<int:job_id>")
-@login_required
-def rag_evaluation_detail(job_id: int) -> ResponseReturnValue:
-    """
-    Renderiza el detalle de una evaluaciÃ³n (resumen + filas por pregunta).
-
-    Returns:
-        Respuesta HTML con el detalle de la evaluaciÃ³n, o un error si el job no existe, no estÃ¡ terminado o si hay problemas al leer los resultados.
-    """
-    job = db.get_or_404(RAGEvaluationState, job_id)
-    if job.status != "done" or not job.results_json_path or not job.row_results_json_path:
-        abort(404)
-
-    data_dir = _resolve_data_dir()
-    results_path, rows_path, config_path = _resolve_job_paths(job)
-    _ensure_paths_inside_data_dir(data_dir, results_path, rows_path, config_path)
-
-    if not results_path.exists() or not rows_path.exists():
-        abort(404)
-
-    summary = _load_json_file(results_path)
-    rows_payload = _load_json_file_or_default(rows_path, [])
-
-    config_payload = {}
-    if config_path and config_path.exists():
-        config_payload = _load_json_file_or_default(config_path, {})
-
-    return render_template(
-        "rag_evaluation_detail.html",
-        job=job,
-        summary=summary,
-        rows=rows_payload,
-        config=config_payload,
-        back_url=url_for("rag.rag_page"),
-    )
-
-
-def _resolve_data_dir() -> Path:
-    """
-    Resuelve la ruta del directorio de datos desde la configuraciÃ³n de la aplicaciÃ³n, asegurÃ¡ndose de que es una ruta absoluta y vÃ¡lida.
-
-    Returns:
-        Path: La ruta absoluta al directorio de datos, o el directorio actual si no se ha configurado.
-    """
-    return Path(current_app.config.get("DATA_DIR") or Path.cwd()).resolve()
-
-
-def _resolve_job_paths(job: RAGEvaluationState) -> tuple[Path, Path, Path | None]:
-    """
-    Resuelve las rutas de los archivos de resultados, filas y configuraciÃ³n asociados a una evaluaciÃ³n RAG, asegurÃ¡ndose de que son rutas absolutas.
-
-    Args:
-        job (RAGEvaluationState): El estado de la evaluaciÃ³n RAG que contiene las rutas relativas a los archivos de resultados, filas y configuraciÃ³n.
-
-    Returns:
-        tuple[Path, Path, Path | None]: Las rutas absolutas a los archivos de resultados, filas y configuraciÃ³n.
-    """
-    results_path = Path(job.results_json_path).resolve()
-    rows_path = Path(job.row_results_json_path).resolve()
-    config_path = Path(job.config_json_path).resolve() if job.config_json_path else None
-    return results_path, rows_path, config_path
-
-
-def _ensure_paths_inside_data_dir(
-    data_dir: Path, results_path: Path, rows_path: Path, config_path: Path | None
-) -> None:
-    """
-Verifica que las rutas proporcionadas para los archivos de resultados, filas y configuraciÃ³n estÃ©n dentro del directorio de datos permitido. Si alguna ruta no estÃ¡ dentro del directorio de datos, se aborta la solicitud con un error 400.
-
-    Args:
-        data_dir (Path): El directorio de datos permitido, resuelto desde la configuraciÃ³n de la aplicaciÃ³n.
-        results_path (Path): La ruta absoluta al archivo de resultados.
-        rows_path (Path): La ruta absoluta al archivo de filas.
-        config_path (Path | None): La ruta absoluta al archivo de configuraciÃ³n, si existe.
-    """
-    for path in (results_path, rows_path, config_path):
-        if not path:
-            continue
-        try:
-            path.relative_to(data_dir)
-        except ValueError:
-            abort(400)
-
-
-def _load_json_file(path: Path) -> object:
-    """
-    Lee un archivo JSON desde la ruta proporcionada y devuelve su contenido como un objeto de Python. Si el archivo no se puede leer o no es un JSON vÃ¡lido, se aborta la solicitud con un error 500.
-
-    Args:
-        path (Path): La ruta absoluta al archivo JSON.
-
-    Returns:
-        object: El contenido del archivo JSON como un objeto de Python.
-    """
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        abort(500)
-
-
-def _load_json_file_or_default(path: Path, default: object) -> object:
-    """
-    Lee un archivo JSON desde la ruta proporcionada y devuelve su contenido como un objeto de Python. Si el archivo no se puede leer o no es un JSON vÃ¡lido, devuelve el valor predeterminado.
-
-    Args:
-        path (Path): La ruta absoluta al archivo JSON.
-        default (object): El valor predeterminado a devolver si el archivo no se puede leer o no es un JSON vÃ¡lido.
-
-    Returns:
-        object: El contenido del archivo JSON como un objeto de Python, o el valor predeterminado si no se puede leer.
-    """
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return default
-
-def build_model_usage_index_payload(months: int = 12) -> dict:
-    """
-    Construye un payload simple de uso por modelo a lo largo del tiempo, para
-    dibujarlo con D3 en la pantalla RAG.
-
-    Args:
-        months: NÃºmero de meses hacia atrÃ¡s a incluir en el Ã­ndice (incluyendo el actual).
-
-    Returns:
-        dict con:
-          - labels: lista de strings YYYY-MM
-          - series: dict model_name -> lista de contadores por mes (alineados a labels)
-    """
-    base_query = RAGQueryState.query.filter(RAGQueryState.status == "done")
-
-    jobs = base_query.order_by(RAGQueryState.created_at.asc()).all()
-
-    # Etiquetas de los Ãºltimos N meses (incluyendo el actual)
-    from datetime import datetime, timezone
-
-    now = datetime.now(timezone.utc)
-    month_labels: list[str] = []
-    for offset in range(months - 1, -1, -1):
-        y = now.year
-        m = now.month - offset
-        while m <= 0:
-            m += 12
-            y -= 1
-        month_labels.append(f"{y:04d}-{m:02d}")
-
-    index_by_label = {label: idx for idx, label in enumerate(month_labels)}
-    series: dict[str, list[int]] = {}
-
-    for job in jobs:
-        created = job.created_at
-        if not created:
-            continue
-        label = f"{created.year:04d}-{created.month:02d}"
-        idx = index_by_label.get(label)
-        if idx is None:
-            continue
-        result = job.result_payload or {}
-        model_name = (job.model_name or result.get("model") or resolve_rag_llm_model()).strip() or "default"
-        if model_name not in series:
-            series[model_name] = [0 for _ in month_labels]
-        series[model_name][idx] += 1
-
-    return {"labels": month_labels, "series": series}
-
-
-@rag_bp.get("/modelos")
-@login_required
-def model_comparison_page() -> ResponseReturnValue:
-    """
-    Muestra comparativas de uso y rendimiento por modelo RAG.
-    Los administradores ven el uso global y los usuarios normales ven sus propias
-    consultas terminadas.
-
-    Returns:
-        Respuesta HTML con la comparaciÃ³n de modelos y estadÃ­sticas agregadas.
-    """
-    payload = build_model_comparison_payload()
-    return render_template("model_comparison.html", model_stats_payload=payload)
-
-
-def build_model_comparison_payload() -> dict:
-    """
-    Construye los datos agregados para comparar modelos LLM.
-    Usa RAGQueryState porque conserva el modelo seleccionado. Si el
-    resultado no contiene contadores reales de tokens, usa una estimacion basada
-    en el texto de entrada y salida para poder comparar consultas historicas.
-
-    Returns:
-        dict: Payload con comparaciÃ³n de modelos y estadÃ­sticas agregadas.
-    """
-    base_query = RAGQueryState.query.filter(RAGQueryState.status == "done")
-
-    jobs = base_query.order_by(RAGQueryState.finished_at.asc(), RAGQueryState.created_at.asc()).all()
-    models = defaultdict(
-        lambda: {
-            "model": "",
-            "uses": 0,
-            "users": set(),
-            "tokens": 0,
-            "response_times": [],
-            "cpu": 0,
-            "gpu": 0,
-            "unknown_device": 0,
-        }
-    )
-
-    for job in jobs:
-        result = job.result_payload or {}
-        model_name = (job.model_name or result.get("model") or resolve_rag_llm_model()).strip()
-        row = models[model_name]
-        row["model"] = model_name
-        row["uses"] += 1
-        row["users"].add(int(job.user_id))
-        row["tokens"] += extract_token_count(job, result)
-        row["response_times"].append(extract_response_time(job, result))
-
-        device = str(result.get("execution_device") or "").upper()
-        if "GPU" in device:
-            row["gpu"] += 1
-        elif "CPU" in device:
-            row["cpu"] += 1
-        else:
-            row["unknown_device"] += 1
-
-    comparison = []
-    total_uses = 0
-    total_tokens = 0
-    all_times = []
-    for row in models.values():
-        response_times = [value for value in row["response_times"] if value is not None]
-        avg_time = round(sum(response_times) / len(response_times), 2) if response_times else 0
-        item = {
-            "model": row["model"],
-            "uses": row["uses"],
-            "users": len(row["users"]),
-            "tokens": int(row["tokens"]),
-            "avg_time": avg_time,
-            "cpu": row["cpu"],
-            "gpu": row["gpu"],
-            "unknown_device": row["unknown_device"],
-        }
-        comparison.append(item)
-        total_uses += item["uses"]
-        total_tokens += item["tokens"]
-        all_times.extend(response_times)
-
-    comparison.sort(key=lambda item: (-item["uses"], item["model"]))
-    return {
-        "summary": {
-            "models": len(comparison),
-            "total_uses": total_uses,
-            "total_tokens": total_tokens,
-            "avg_time": round(sum(all_times) / len(all_times), 2) if all_times else 0,
-        },
-        "models": comparison,
-        "scope": "global",
-    }
-
-
-def extract_response_time(job: RAGQueryState, result: dict) -> float | None:
-    """
-    Extrae el tiempo de respuesta en segundos desde el payload ("elapsed_s") o las marcas del job.
-
-    Args:
-        job (RAGQueryState): El estado de la consulta RAG.
-        result (dict): El resultado de la consulta que puede contener un campo "elapsed_s".
-
-    Returns:
-        float | None: El tiempo de respuesta en segundos, o None si no se puede determinar.
-    """
-    elapsed = result.get("elapsed_s")
-    if isinstance(elapsed, (int, float)):
-        return float(elapsed)
-
-    if job.started_at and job.finished_at:
-        return max(0.0, (job.finished_at - job.started_at).total_seconds())
-    if job.created_at and job.finished_at:
-        return max(0.0, (job.finished_at - job.created_at).total_seconds())
-    return None
-
-
-def extract_token_count(job: RAGQueryState, result: dict) -> int:
-    """
-    Extrae tokens reales si existen o calcula una estimacion sencilla.
-
-    Args:
-        job (RAGQueryState): El estado de la consulta RAG.
-        result (dict): El resultado de la consulta que puede contener campos de conteo de tokens.
-
-    Returns:
-        int: El nÃºmero de tokens usados, o una estimaciÃ³n basada en el texto si no se dispone de contadores reales.
-    """
-    for key in ("total_tokens", "tokens", "eval_count"):
-        value = result.get(key)
-        if isinstance(value, (int, float)) and value >= 0:
-            return int(value)
-
-    usage = result.get("usage") or {}
-    if isinstance(usage, dict):
-        total = usage.get("total_tokens")
-        if isinstance(total, (int, float)) and total >= 0:
-            return int(total)
-
-    text = f"{job.question or ''} {result.get('answer') or ''}"
-    words = re.findall(r"\w+|[^\w\s]", text, flags=re.UNICODE)
-    return round(len(words) * 1.33) if words else 0
-
-def configure_model_choices(form: RAGQueryForm) -> None:
-    """
-    Carga en el formulario los modelos LLM disponibles para Ollama.
-
-    Args:
-        form (RAGQueryForm): El formulario a configurar.
-    """
-    form.model.choices = get_rag_llm_model_choices()
-    preferred_model = resolve_rag_llm_model()
-
-    if current_user.is_authenticated and current_user.preferred_model:
-        preferred_model = current_user.preferred_model
-
-    form.model.default = preferred_model
-
-    if not form.model.data:
-        form.model.data = preferred_model
-
-def configure_default_query_form(form: RAGDefaultQueryForm) -> None:
-    """
-    Carga opciones de expedientes, preguntas frecuentes y modelos.
-
-    Args:
-        form (RAGDefaultQueryForm): El formulario a configurar.
-    """
-    configure_model_choices(form)
-    form.expediente.choices = get_expediente_choices()
-    form.question_kind.choices = [
-        ("summary", t("rag_default.question_summary")),
-        ("explain_all", t("rag_default.question_explain_all")),
-        ("explain_section", t("rag_default.question_explain_section")),
-    ]
-    form.section.choices = [("", t("rag_default.section_any"))]
-
-
-GUIDED_QUESTION_TEXTS = {
-    "summary": "elabora un resumen general y detallado del documento completo.",
-    "explain_all": "explica todos los apartados del documento de forma ordenada y comprensible.",
-    "explain_section": "explica el apartado indicado del documento, aclarando su finalidad, requisitos y efectos prÃ¡cticos.",
-    "amounts": "resume las cantidades econÃ³micas, presupuesto, valor estimado e importes relevantes.",
-}
-
-
-def is_guided_query_request() -> bool:
-    """
-    Detecta si la peticiÃ³n procede del formulario de consultas guiadas.
-
-    Returns:
-        bool: True si la peticiÃ³n contiene campos especÃ­ficos del formulario guiado, False en caso contrario.
-    """
-    return any(field in request.form for field in ("expediente", "question_kind", "section"))
-
-
-def build_guided_question(form: RAGDefaultQueryForm) -> str:
-    """
-    Construye en servidor la pregunta del formulario guiado para evita depender exclusivamente del JavaScript del template.
-
-    Args:
-        form (RAGDefaultQueryForm): El formulario con los datos enviados por el usuario.
-
-    Returns:
-        str: La pregunta construida para la consulta RAG basada en las opciones seleccionadas.
-    """
-    document_scope = guided_document_scope((form.expediente.data or "").strip())
-    question_kind = (form.question_kind.data or "summary").strip() or "summary"
-    section = (form.section.data or "").strip()
-
-    legacy_doc_type = (request.form.get("doc_type") or "").strip()
-    legacy_scope = (form.expediente.data or "").strip()
-    if document_scope:
-        scope = f"Para el documento seleccionado {document_scope}"
-    elif legacy_scope:
-        scope = f"Para el expediente {legacy_scope}"
-    else:
-        scope = "Para la normativa disponible de forma general"
-    if legacy_doc_type:
-        scope = f"{scope} doc_type={legacy_doc_type}"
-
-    task = GUIDED_QUESTION_TEXTS.get(question_kind, GUIDED_QUESTION_TEXTS["summary"])
-    if question_kind == "explain_section" and section:
-        task = f"explica el apartado \"{section}\" del documento, aclarando su finalidad, requisitos y efectos prÃ¡cticos."
-    return f"{scope}, {task}".strip()
-
-
-def guided_document_scope(document_id: str) -> str:
-    """Devuelve una descripciÃ³n legible del documento seleccionado."""
-    if not document_id:
-        return ""
-    try:
-        doc = db.session.get(Documento, int(document_id))
-    except (TypeError, ValueError):
-        doc = None
-    if doc is None:
-        return f"expediente {document_id}"
-
-    filename = str(doc.nombre or "").strip()
-    filename_stem = filename[:-4] if filename.lower().endswith(".pdf") else filename
-    title = extract_document_title_from_markdown(doc.markdown_content, filename_stem)
-    pdf_date = extract_pdf_footer_date(doc.markdown_content)
-    parts = [part for part in (filename_stem, title if title != filename_stem else "", pdf_date) if part]
-    return " | ".join(parts)
-
-
-def get_expediente_choices() -> list[tuple[str, str]]:
-    """Devuelve documentos disponibles para acotar una consulta guiada."""
-    choices: list[tuple[str, str]] = [("", t("rag_default.expediente_any"))]
-    rows = Documento.query.order_by(Documento.nombre.asc()).all()
-    for doc in rows:
-        filename = str(doc.nombre or "").strip()
-        if not filename:
-            continue
-        filename_stem = filename[:-4] if filename.lower().endswith(".pdf") else filename
-        title = extract_document_title_from_markdown(doc.markdown_content, filename_stem)
-        pdf_date = extract_pdf_footer_date(doc.markdown_content)
-        label_parts = [filename_stem]
-        if title and title != filename_stem:
-            label_parts.append(title)
-        if pdf_date:
-            label_parts.append(pdf_date)
-        choices.append((str(doc.id), " | ".join(label_parts)))
-    return choices
-
-
-def get_guided_document_cards() -> list[dict[str, object]]:
-    """Devuelve documentos y apartados en formato adecuado para el formulario guiado."""
-    cards: list[dict[str, object]] = [
-        {
-            "id": "",
-            "filename": t("rag_default.expediente_any"),
-            "title": t("rag_default.expediente_help"),
-            "date": "",
-            "sections": [],
-        }
-    ]
-    rows = Documento.query.order_by(Documento.nombre.asc()).all()
-    for doc in rows:
-        filename = str(doc.nombre or "").strip()
-        if not filename:
-            continue
-        filename_stem = filename[:-4] if filename.lower().endswith(".pdf") else filename
-        title = extract_document_title_from_markdown(doc.markdown_content, filename_stem)
-        pdf_date = extract_pdf_footer_date(doc.markdown_content)
-        cards.append(
-            {
-                "id": str(doc.id),
-                "filename": filename,
-                "title": title if title and title != filename_stem else "",
-                "date": pdf_date,
-                "sections": extract_markdown_sections(doc.markdown_content),
-            }
-        )
-    return cards
-
-
-def extract_markdown_sections(markdown_content: str | None, limit: int = 80) -> list[str]:
-    """Extrae encabezados Markdown para proponer apartados seleccionables."""
-    sections: list[str] = []
-    seen: set[str] = set()
-    for raw_line in (markdown_content or "").splitlines():
-        match = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*$", raw_line)
-        if not match:
-            continue
-        section = re.sub(r"\s+", " ", match.group(1)).strip(" #\t\r\n")
-        if not section or len(section) > 180:
-            continue
-        key = section.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        sections.append(section)
-        if len(sections) >= limit:
-            break
-    return sections
-
-def type_label(type_value: str) -> str:
-    return (type_value or "").strip() or "-"
-
-
-def build_expediente_type_payload() -> dict[str, list[str]]:
-    """Compatibilidad con el antiguo payload de tipos por expediente."""
-    return {}
-
-
-def process_rows(by_expediente: dict[str, dict[str, object]], rows: list[tuple[str, str, str]]) -> None:
-    return None
+def rag_page() -> ResponseReturnValue:
+    return redirect(url_for("main.pag_principal"))
 
 
 def get_user_job_or_404(job_id: int) -> RAGQueryState:
@@ -656,14 +91,7 @@ def rag_ask() -> ResponseReturnValue:
     Returns:
         Respuesta JSON con el identificador del trabajo creado o reutilizado.
     """
-    guided_request = is_guided_query_request()
-    form = RAGDefaultQueryForm() if guided_request else RAGQueryForm()
-    if guided_request:
-        configure_default_query_form(form)
-        form.question.data = build_guided_question(form)
-        form.question.raw_data = [form.question.data]
-    else:
-        configure_model_choices(form)
+    form = RAGQueryForm()
     if not form.validate_on_submit():
         return jsonify({"error": t("rag.invalid_question")}), 400
 
@@ -674,14 +102,27 @@ def rag_ask() -> ResponseReturnValue:
     if invalid:
         return jsonify({"error": invalid.get("answer") or t("rag.invalid_question")}), 400
 
+    conversation = None
+    if "conversation_id" in request.form:
+        conversation_id = request.form.get("conversation_id", type=int)
+        if conversation_id is None or not 1 <= conversation_id <= 2_147_483_647:
+            abort(404)
+        conversation = Consulta.query.filter_by(
+            id=conversation_id, user_id=int(current_user.id), conversation_id=None,
+        ).with_for_update().first_or_404()
+
     active_job = _get_active_job(int(current_user.id))
 
     if active_job:
+        requested = conversation.id if conversation else None
+        if active_job.conversation_id != requested:
+            return jsonify({"error": t("chat.other_query_running")}), 409
         return jsonify({"job_id": active_job.id, "reused": True}), 202
 
     job = RAGQueryState(
         user_id=int(current_user.id),
         question=question,
+        conversation_id=conversation.id if conversation else None,
         model_name=model_name,
         status="queued",
         message=t("rag.queued"),
@@ -749,6 +190,11 @@ def rag_active() -> ResponseReturnValue:
         .order_by(RAGQueryState.created_at.desc())
         .first()
     )
+
+    if "conversation_id" in request.args and active_job:
+        requested = request.args.get("conversation_id", 0, type=int) or None
+        if active_job.conversation_id != requested:
+            active_job = None
 
     if not active_job:
         return jsonify({"job_id": None}), 200
@@ -831,6 +277,7 @@ def run_rag_query_async(app, job_id: int, user_id: int, lang: str = "es") -> Non
                     on_status=on_status,
                     user_id=user_id,
                     lang=lang,
+                    **({"conversation_id": job.conversation_id} if job.conversation_id else {}),
                 )
             )
 
@@ -840,6 +287,14 @@ def run_rag_query_async(app, job_id: int, user_id: int, lang: str = "es") -> Non
                 job.mark_cancelled(message=localize_runtime_message("Consulta cancelada.", lang))
                 db.session.commit()
                 return
+            if result.get("consulta_id") and not job.conversation_id:
+                root = Consulta.query.filter_by(
+                    id=result["consulta_id"], user_id=user_id, conversation_id=None,
+                ).with_for_update().first()
+                if root is None:
+                    db.session.delete(job)
+                    db.session.commit()
+                    return
             job.mark_result(result, message=localize_runtime_message("Consulta finalizada.", lang))
             db.session.commit()
         except QueryCancelledError:
@@ -857,4 +312,3 @@ def run_rag_query_async(app, job_id: int, user_id: int, lang: str = "es") -> Non
             app.logger.exception("Error en run_rag_query_async")
         finally:
             db.session.remove()
-
