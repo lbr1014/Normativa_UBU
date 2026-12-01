@@ -145,21 +145,6 @@ class PrototipoRAGFullCoverageUnitTest(unittest.TestCase):
 
         self.assertEqual(singleton("hola", to_list=False), [1.0, 2.0, 3.0])
 
-    def test_qdrant_exists_by_metadata_returns_false_when_filter_none(self):
-        """
-        Verifica que la búsqueda por metadatos devuelve correctamente un resultado negativo cuando no es posible construir el filtro de consulta.
-        """
-        m = _import_real_prototipo_with_env({})
-        with patch.object(m, "build_qdrant_metadata_filter", return_value=None):
-            self.assertFalse(m.qdrant_exists_by_metadata(filename="a.pdf"))
-
-    def test_normalize_tipo_documento_none_and_empty(self):
-        """
-        Comprueba la normalización de tipos documentales cuando se reciben valores vacíos o nulos.
-        """
-        m = _import_real_prototipo_with_env({})
-        self.assertEqual(m._normalize_tipo_documento(None), "")
-        self.assertEqual(m._normalize_tipo_documento("  "), "")
 
     def test_build_metadata_filter_includes_min_should_when_available(self):
         """
@@ -170,13 +155,6 @@ class PrototipoRAGFullCoverageUnitTest(unittest.TestCase):
         self.assertIsNotNone(filt)
         self.assertEqual([condition.key for condition in filt.must], ["metadata.document_id", "metadata.type"])
 
-    def test_build_metadata_filter_tipo_without_should_returns_must_only(self):
-        """
-        Comprueba la generación de filtros documentales cuando no existen reglas de coincidencia opcionales asociadas al tipo documental.
-        """
-        m = _import_real_prototipo_with_env({})
-        filt = m.build_metadata_filter(numero_expediente="EXP", tipo_documento="otro")
-        self.assertIsNotNone(filt)
 
     def test_build_metadata_filter_includes_document_id_condition(self):
         """
@@ -189,16 +167,6 @@ class PrototipoRAGFullCoverageUnitTest(unittest.TestCase):
         # Debe existir una condición con key metadata.document_id
         self.assertTrue(any(getattr(cond, "key", None) == "metadata.document_id" for cond in must))
 
-    def test_recuperacion_chunk_maps_from_record(self):
-        """
-        Comprueba la conversión de registros recuperados desde Qdrant a documentos internos del sistema.
-        """
-        m = _import_real_prototipo_with_env({})
-        point = SimpleNamespace(id="1", score=0.5, payload={"content": "c", "metadata": {}})
-        with patch.object(m, "recuperacion_chunk_con_scores", return_value=[point]), patch.object(
-            m.VectorBaseDocument, "from_record", return_value="DOC"
-        ):
-            self.assertEqual(m.recuperacion_chunk("q"), ["DOC"])
 
     def test_recuperacion_chunk_con_scores_handles_recoverable_error(self):
         """
@@ -207,34 +175,10 @@ class PrototipoRAGFullCoverageUnitTest(unittest.TestCase):
         m = _import_real_prototipo_with_env({})
         m.QDRANT_RECOVERABLE_ERRORS = (RuntimeError,)
         with patch.object(m, "embedding_model", return_value=[0.0, 0.0, 0.0]), patch.object(
-            m, "_qdrant_query_points_with_optional_tipo_fallback", side_effect=RuntimeError("down")
+            m, "_qdrant_query_points", side_effect=RuntimeError("down")
         ):
             self.assertEqual(m.recuperacion_chunk_con_scores("q"), [])
 
-    def test_obtener_chunk_de_query_returns_none_when_no_docs(self):
-        """
-        Comprueba el comportamiento del sistema cuando una consulta no devuelve documentos relevantes.
-        """
-        m = _import_real_prototipo_with_env({})
-        with patch.object(m, "recuperacion_chunk", return_value=[]):
-            self.assertIsNone(m.obtener_chunk_de_query("pregunta"))
-
-    def test_obtener_chunk_de_query_maps_metadata_and_content(self):
-        """
-        Verifica la construcción de la información devuelta al usuario a partir de los metadatos y contenido de los fragmentos recuperados.
-        """
-        m = _import_real_prototipo_with_env({})
-
-        doc = SimpleNamespace(
-            content="CHUNK",
-            metadata={"title": "T", "filename": "f.pdf", "segment_index": 2},
-        )
-        with patch.object(m, "recuperacion_chunk", return_value=[doc]):
-            out = m.obtener_chunk_de_query("pregunta", numero_expediente="E", tipo_documento="tecnico")
-        self.assertEqual(
-            out,
-            {"title": "T", "filename": "f.pdf", "segment_index": 2, "chunk": "CHUNK"},
-        )
 
     def test_ask_ollama_skips_empty_stream_lines(self):
         """
@@ -579,7 +523,7 @@ class PrototipoRAGFullCoverageUnitTest(unittest.TestCase):
         Verifica la construcción de resultados vacíos y el tratamiento de puntuaciones inválidas devueltas por el sistema de recuperación.
         """
         m = _import_real_prototipo_with_env({})
-        empty = m._empty_rag_result(model_name="m", query_profile="general", retrieval_k=3, min_similarity=None, numero_expediente=None, tipo_documento=None)
+        empty = m._empty_rag_result(model_name="m", query_profile="general", retrieval_k=3, min_similarity=None)
         self.assertEqual(empty["segment_index"], -1)
 
         points = [
@@ -598,33 +542,6 @@ class PrototipoRAGFullCoverageUnitTest(unittest.TestCase):
         self.assertEqual(len(retrieved), 2)
         self.assertTrue(contexts)
 
-    def test_index_pdf_chunks_empty_branch_and_chunking_exception(self):
-        """
-        Comprueba la gestión de documentos PDF que no generan fragmentos válidos o producen errores durante la segmentación del contenido.
-        """
-        m = _import_real_prototipo_with_env({})
-
-        class FakeReader:
-            """
-            Implementación simulada de un lector PDF utilizada para proporcionar contenido textual controlado durante las pruebas de indexación.
-            """
-            def __init__(self):
-                """
-                Inicializa un documento PDF simulado con metadatos vacíos y una única página que contiene texto de prueba.
-                """
-                self.metadata = {}
-                self.pages = [SimpleNamespace(extract_text=lambda: "texto")]
-
-        pdf = Path("fake.pdf")
-        with patch.object(m, "PdfReader", return_value=FakeReader()), patch.object(m, "pdf_sha256", return_value="h"), patch.object(
-            m, "chunk_text", return_value=[]
-        ):
-            self.assertEqual(m.index_pdf(pdf), [])
-
-        with patch.object(m, "PdfReader", return_value=FakeReader()), patch.object(m, "pdf_sha256", return_value="h"), patch.object(
-            m, "chunk_text", side_effect=RuntimeError("chunk")
-        ):
-            self.assertEqual(m.index_pdf(pdf), [])
 
     def test_index_markdown_empty_chunks_and_mismatch_vectors(self):
         """
@@ -666,12 +583,3 @@ class PrototipoRAGFullCoverageUnitTest(unittest.TestCase):
         """
         m = _import_real_prototipo_with_env({})
         self.assertEqual(m._filter_points_by_similarity([], min_similarity=0.5, k=3), [])
-
-    def test_main_guard_executes(self):
-        """
-        Comprueba la ejecución correcta del punto de entrada del módulo y la llamada a los procesos de indexación desde línea de comandos.
-        """
-        m = _import_real_prototipo_with_env({})
-        with patch.object(m, "index_documents_dir", return_value={"ok": True}), patch.object(m.logging, "basicConfig"):
-            self.assertEqual(m.cli_main(Path("missing-dir")), {"ok": True})
-            self.assertEqual(m.cli_main(), {"ok": True})

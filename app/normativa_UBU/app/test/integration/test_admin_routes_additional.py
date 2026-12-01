@@ -14,7 +14,6 @@ from unittest.mock import MagicMock, patch
 
 from app.main.code.extensions import db
 from app.main.code.model.markdown_conversion_state import MarkdownConversionState
-from app.main.code.model.rag_evaluation_state import RAGEvaluationState
 from app.main.code.model.vector_update_state import VectorUpdateState
 from app.test.support import BaseAppTestCase
 
@@ -96,78 +95,12 @@ class AdminRoutesAdditionalCoverageIntegrationTest(BaseAppTestCase):
         generado.
         """
         doc = self.create_document(nombre="md.pdf")
-        doc.tipo_documento = None
         doc.markdown_content = "# ok"
         db.session.commit()
 
         response = self.client.get("/admin/documents/list?type=unknown&markdown=yes&page=1")
         self.assertEqual(response.status_code, 200)
 
-    def test_rag_evaluation_run_invalid_post_returns_400_json_and_html_redirect(self):
-        """
-        Verifica la validación de solicitudes de evaluación RAG, comprobando tanto las respuestas JSON de error como las redirecciones 
-        HTML cuando la solicitud es válida.
-        """
-        fake_form = MagicMock()
-        fake_form.validate_on_submit.return_value = False
-        with patch("app.main.code.controllers.admin.routes.EmptyForm", return_value=fake_form), patch(
-            "app.main.code.controllers.admin.routes.t", return_value="bad request"
-        ):
-            bad = self.client.post("/admin/rag/evaluation/run", headers={"Accept": "application/json"})
-        self.assertEqual(bad.status_code, 400)
-
-        # En HTML (sin JSON) debe redirigir con flash
-        ok_form = MagicMock()
-        ok_form.validate_on_submit.return_value = True
-        with patch("app.main.code.controllers.admin.routes.EmptyForm", return_value=ok_form), patch(
-            "app.main.code.controllers.admin.routes.submit_tracked"
-        ):
-            html = self.client.post("/admin/rag/evaluation/run", follow_redirects=False)
-        self.assertEqual(html.status_code, 302)
-
-    def test_rag_evaluation_status_missing_returns_404(self):
-        """
-        Comprueba que la consulta del estado de una evaluación inexistente devuelve correctamente un error de recurso no encontrado.
-        """
-        missing = self.client.get("/admin/rag/evaluation/status/999999", headers={"Accept": "application/json"})
-        self.assertEqual(missing.status_code, 404)
-
-    def test_download_rag_evaluation_invalid_artifact_404_and_success_download(self):
-        """
-        Verifica la descarga de artefactos de evaluación RAG, incluyendo tanto escenarios de error por artefactos inexistentes 
-        como descargas correctas de resultados disponibles.
-        """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            base = Path(tmpdir)
-            self.app.config["DATA_DIR"] = str(base)
-            f = base / "out.json"
-            f.write_text("{}", encoding="utf-8")
-
-            job = RAGEvaluationState(status="done", progress=100, message="ok")
-            job.results_json_path = str(f)
-            db.session.add(job)
-            db.session.commit()
-
-            invalid = self.client.get(
-                f"/admin/rag/evaluation/download/{job.id}/nope",
-                headers={"Accept": "application/json"},
-            )
-            self.assertEqual(invalid.status_code, 404)
-
-            ok = self.client.get(
-                f"/admin/rag/evaluation/download/{job.id}/results",
-                headers={"Accept": "application/json"},
-            )
-            self.assertEqual(ok.status_code, 200)
-            ok.close()
-
-    def test_rag_evaluation_async_returns_when_job_missing(self):
-        """
-        Comprueba que el procesamiento asíncrono de evaluaciones finaliza de forma segura cuando el trabajo solicitado no existe.
-        """
-        from app.main.code.controllers.admin import routes as admin_routes
-
-        admin_routes.rag_evaluation_async(app=self.app, job_id=999999, lang="es")
 
     def test_bulk_delete_documents_redirects_when_empty_and_success_when_ids(self):
         """
@@ -182,4 +115,3 @@ class AdminRoutesAdditionalCoverageIntegrationTest(BaseAppTestCase):
         self.assertEqual(ok.status_code, 302)
         mock_submit.assert_called_once()
         self.assertEqual(mock_submit.call_args.kwargs["doc_ids"], [1])
-

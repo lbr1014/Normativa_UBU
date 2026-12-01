@@ -119,36 +119,3 @@ class PrototipoRAGAdditionalCoverageUnitTest(unittest.TestCase):
         converted = m._to_jsonable({"a": WithItem()})
         self.assertIn("a", converted)
         self.assertIsInstance(converted["a"], str)
-
-    def test_index_pdf_handles_empty_text_and_mismatch_vectors(self):
-        """
-        Verifica que la indexación de documentos PDF gestiona correctamente casos en los que no existe texto recuperable o cuando el número de
-        embeddings generados no coincide con el número de fragmentos obtenidos.
-        """
-        m = _load_prototipo_with_import_block("torch")
-
-        class FakeReader:
-            def __init__(self):
-                """
-                Inicializa FakeReader con los metadatos y las páginas vacios.
-                """
-                self.metadata = {}
-                self.pages = [types.SimpleNamespace(extract_text=lambda: "")]
-
-        pdf = Path("fake.pdf")
-
-        with patch.object(m, "PdfReader", return_value=FakeReader()), patch.object(m, "pdf_sha256", return_value="h"):
-            self.assertEqual(m.index_pdf(pdf), [])
-
-        class FakeReader2:
-            def __init__(self):
-                """
-                Inicializa FakeReader2 con texto de página válido.
-                """
-                self.metadata = {}
-                self.pages = [types.SimpleNamespace(extract_text=lambda: "texto")]
-
-        with patch.object(m, "PdfReader", return_value=FakeReader2()), patch.object(m, "pdf_sha256", return_value="h"), patch.object(
-            m, "chunk_text", return_value=["c1", "c2"]
-        ), patch.object(m, "embedding_model", return_value=[[0.0]]):
-            self.assertEqual(m.index_pdf(pdf), [])

@@ -55,8 +55,6 @@ class DocumentoUnitTest(BaseAppTestCase):
         documento = Documento.from_pdf_path(pdf_path, "old-hash", modified_at)
 
         self.assertEqual(documento.nombre, pdf_path.name)
-        self.assertEqual(documento.numero_expediente, "EXP-1")
-        self.assertEqual(documento.tipo_documento, "tecnico")
 
         documento.markdown_content = "# viejo"
         changed = documento.sync_from_pdf_path(pdf_path, "new-hash", modified_at, status="cargado")
@@ -87,5 +85,3 @@ class DocumentoUnitTest(BaseAppTestCase):
         documento.mark_failed(RuntimeError("boom"))
         self.assertEqual(documento.status, "fallido")
         self.assertEqual(documento.error_message, "boom")
-
-

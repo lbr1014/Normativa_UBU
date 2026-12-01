@@ -14,11 +14,12 @@ from unittest.mock import MagicMock, patch
 
 from werkzeug.datastructures import FileStorage
 
+from app.main.code.extensions import db
 from app.main.code.model.documento import Documento
+from app.main.code.model.embedding import Embedding
 from app.main.code.services.documentos import (
     DocumentosService,
     JobCancelledError,
-    infer_document_metadata_from_filename,
 )
 from app.test.support import BaseAppTestCase
 
@@ -55,24 +56,10 @@ class DocumentosAdditionalCoverageUnitTest(BaseAppTestCase):
         """
         return DocumentosService(
             self._docs_dir,
-            index_pliegos_dir=lambda _path: {},
             delete_chunks=MagicMock(),
             markdown_converter=MagicMock(),
         )
 
-    def test_infer_document_metadata_handles_len_one_and_more_than_two(self):
-        """
-        Verifica que la inferencia de metadatos documentales gestiona correctamente resultados incompletos, excesivos o inválidos 
-        devueltos durante el análisis del nombre del archivo.
-        """
-        with patch.object(Documento, "infer_metadata_from_filename", return_value=("EXP-1",)):
-            self.assertEqual(infer_document_metadata_from_filename("x.pdf"), ("EXP-1", None))
-        with patch.object(Documento, "infer_metadata_from_filename", return_value=("EXP-1", "administrativo", "extra")):
-            self.assertEqual(infer_document_metadata_from_filename("x.pdf"), ("EXP-1", "administrativo"))
-        with patch.object(Documento, "infer_metadata_from_filename", return_value=None):
-            self.assertEqual(infer_document_metadata_from_filename("x.pdf"), (None, None))
-        with patch.object(Documento, "infer_metadata_from_filename", return_value="not-a-tuple"):
-            self.assertEqual(infer_document_metadata_from_filename("x.pdf"), (None, None))
 
     def test_read_stream_window_handles_tell_read_and_restore_errors_and_str_data(self):
         """
@@ -206,5 +193,22 @@ class DocumentosAdditionalCoverageUnitTest(BaseAppTestCase):
             with self.assertRaises(JobCancelledError):
                 service.update_vector_db()
 
+    def test_update_vector_db_reindexes_only_documents_with_stale_embeddings(self):
+        from app.main.code.services.rag.PrototipoRAG import embedding_model
 
+        service = self._service()
+        stale = self.create_document(nombre="stale.pdf", status="indexado")
+        current = self.create_document(nombre="current.pdf", status="indexado")
+        for document, model_id in [(stale, "old-model"), (current, embedding_model.model_id)]:
+            document.markdown_content = "# Reglamento"
+            chunk = self.create_chunk(document)
+            chunk.structural_metadata = {"source": "markdown"}
+            db.session.add(Embedding(chunk_id=chunk.id, model_id=model_id, embedding_size=3))
+        db.session.commit()
 
+        with patch.object(service, "_index_vector_document") as index_document:
+            result = service.update_vector_db()
+
+        self.assertEqual(result, {"total": 1, "indexed": 1, "failed": 0})
+        index_document.assert_called_once()
+        self.assertEqual(index_document.call_args.args[0].id, stale.id)

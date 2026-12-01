@@ -7,34 +7,11 @@ Así como el uso de tokens inválidos o el intento de registrar una cuenta con u
 
 from unittest.mock import MagicMock, patch
 
-from app.main.code.controllers.auth.routes import (
-    generate_reset_token,
-    verify_reset_token,
-)
 from app.test.support import BaseAppTestCase
 
 
 class AuthRoutesUnitTest(BaseAppTestCase):
-    def test_generate_and_verify_reset_token(self):
-        """
-        Verifica que los tokens de recuperación de contraseña se generan correctamente y permiten recuperar la dirección de correo electrónico asociada.
-        """
-        with self.app.app_context():
-            token = generate_reset_token("user@example.com")
 
-        with self.app.app_context():
-            email = verify_reset_token(token)
-
-        self.assertEqual(email, "user@example.com")
-
-    def test_verify_reset_token_returns_none_for_invalid_token(self):
-        """
-        Comprueba que la validación de un token de recuperación inválido devuelve un resultado nulo, impidiendo su utilización.
-        """
-        with self.app.app_context():
-            email = verify_reset_token("token-invalido")
-
-        self.assertIsNone(email)
 
     def test_signup_returns_signup_template_and_sets_email_error_when_user_exists(self):
         """

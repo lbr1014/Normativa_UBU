@@ -16,15 +16,11 @@ from wtforms.validators import ValidationError
 
 from app.main.code.forms import (
     AdminCreateUserForm,
-    EditUserForm,
     EmptyForm,
-    ForgotPasswordForm,
     LanguageForm,
     LoginForm,
     PdfUploadForm,
-    RAGDefaultQueryForm,
     RAGQueryForm,
-    ResetPasswordForm,
     SignupForm,
     _validate_email_with_emailable,
 )
@@ -241,33 +237,6 @@ class AdminCreateUserFormUnitTest(FormTestMixin, BaseAppTestCase):
         self.assertIn("password", invalid.errors)
 
 
-class EditUserFormUnitTest(FormTestMixin, BaseAppTestCase):
-    def test_edit_user_form_accepts_empty_optional_fields_and_validates_values_when_present(self):
-        """
-        Verifica que los campos opcionales pueden dejarse vacíos y que los valores proporcionados se validan correctamente cuando existen.
-        """
-        form = self.assert_form_valid(EditUserForm, {})
-
-        self.assertEqual(form.country_code.data, "ES")
-        self.assertEqual(form.new_password.render_kw["placeholder"], t("user.leave_empty_password"))
-
-        invalid = self.assert_form_invalid(
-            EditUserForm,
-            {"nombre": "A", "email": "mal-email", "new_password": _weak_password_all_lowercase()},
-        )
-        self.assertIn("nombre", invalid.errors)
-        self.assertIn("email", invalid.errors)
-        self.assertIn("new_password", invalid.errors)
-
-    def test_edit_user_form_validate_email(self):
-        """
-        Comprueba que la validación del correo electrónico no genera errores cuando el campo se encuentra vacío.
-        """
-        with self.app.test_request_context("/", method="POST", data={}):
-            form = EditUserForm()
-            form.validate_email(SimpleNamespace(data=None))
-
-
 class EmailableValidationUnitTest(BaseAppTestCase):
     def test_validate_email_with_emailable_returns_when_api_key_missing(self):
         """
@@ -301,63 +270,3 @@ class RAGQueryFormUnitTest(FormTestMixin, BaseAppTestCase):
         too_long = self.assert_form_invalid(RAGQueryForm, {"question": "a" * 2001}, "question")
         self.assertEqual(too_long.question.errors[0], t("validation.max_length_2000"))
         self.assertEqual(too_long.question.render_kw["placeholder"], t("rag.question_placeholder"))
-
-
-class RAGDefaultQueryFormUnitTest(FormTestMixin, BaseAppTestCase):
-    def test_rag_default_query_form_accepts_guided_fields_and_requires_built_question(self):
-        """
-        Comprueba la validación de consultas guiadas, incluyendo filtros documentales y tipos de preguntas predefinidos.
-        """
-        with self.app.test_request_context(
-            "/",
-            method="POST",
-            data={
-                "expediente": "",
-                "question_kind": "explain_section",
-                "section": "Articulo 1",
-                "question": "Para los documentos disponibles, explica el articulo 1.",
-            },
-        ):
-            valid = RAGDefaultQueryForm()
-            valid.expediente.choices = [("", "General")]
-            valid.question_kind.choices = [("explain_section", "Explicar apartado")]
-            valid.model.choices = []
-            self.assertTrue(valid.validate(), valid.errors)
-
-        self.assertEqual(valid.question_kind.data, "explain_section")
-        self.assertEqual(valid.section.data, "Articulo 1")
-
-        invalid = self.assert_form_invalid(RAGDefaultQueryForm, {"question": ""}, "question")
-        self.assertEqual(invalid.question.errors[0], t("validation.required"))
-
-
-class ForgotPasswordFormUnitTest(FormTestMixin, BaseAppTestCase):
-    def test_forgot_password_form_validates_email(self):
-        """
-        Verifica la validación del correo electrónico utilizado para solicitar la recuperación de contraseña.
-        """
-        form = self.assert_form_valid(ForgotPasswordForm, {"email": "user@example.com"})
-        self.assertEqual(form.submit.label.text, t("auth.forgot_password_submit"))
-
-        invalid = self.assert_form_invalid(ForgotPasswordForm, {"email": "mal-email"}, "email")
-        self.assertEqual(invalid.email.errors[0], t("validation.email"))
-
-
-class ResetPasswordFormUnitTest(FormTestMixin, BaseAppTestCase):
-    def test_reset_password_form_validates_security_and_confirmation(self):
-        """
-        Comprueba la validación de la nueva contraseña, incluyendo requisitos de seguridad y confirmación correcta de la misma.
-        """
-        password = _strong_password()
-        self.assert_form_valid(ResetPasswordForm, {"password": password, "confirm_password": password})
-
-        mismatch = self.assert_form_invalid(
-            ResetPasswordForm,
-            {"password": password, "confirm_password": _strong_password()},
-            "confirm_password",
-        )
-        self.assertEqual(mismatch.confirm_password.errors[0], t("auth.password_mismatch"))
-
-        weak_password = _weak_password_all_lowercase()
-        weak = self.assert_form_invalid(ResetPasswordForm, {"password": weak_password, "confirm_password": weak_password}, "password")
-        self.assertIn(t("validation.password_security"), weak.password.errors)

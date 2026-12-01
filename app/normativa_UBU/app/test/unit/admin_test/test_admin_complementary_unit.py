@@ -14,7 +14,6 @@ from unittest.mock import MagicMock, patch
 from app.main.code.controllers.admin import routes as admin_routes
 from app.main.code.extensions import db
 from app.main.code.model.markdown_conversion_state import MarkdownConversionState
-from app.main.code.model.rag_evaluation_state import RAGEvaluationState
 from app.main.code.model.vector_update_state import VectorUpdateState
 from app.test.support import BaseAppTestCase
 
@@ -111,14 +110,6 @@ class AdminRoutesAdditionalCoverageUnitTest(BaseAppTestCase):
         db.session.refresh(vec)
         self.assertEqual(vec.status, "failed")
 
-        rag = RAGEvaluationState(status="running", progress=0, message="r", cancel_requested=False)
-        rag.created_at = boot_at - timedelta(hours=1)
-        db.session.add(rag)
-        db.session.commit()
-        res3 = self.client.get(f"/admin/rag/evaluation/status/{rag.id}", headers={"Accept": "application/json"})
-        self.assertEqual(res3.status_code, 200)
-        db.session.refresh(rag)
-        self.assertEqual(rag.status, "failed")
 
     def test_view_document_markdown_render_html_with_and_without_markdown_lib(self):
         """
@@ -140,70 +131,6 @@ class AdminRoutesAdditionalCoverageUnitTest(BaseAppTestCase):
         self.assertEqual(rendered.status_code, 200)
         self.assertIn(b"<h1>", rendered.data)
 
-    def test_download_rag_evaluation_artifact_rejects_path_traversal_and_missing(self):
-        """
-        Verifica que la descarga de artefactos de evaluación RAG rechaza rutas fuera del directorio permitido y archivos inexistentes.
-        """
-        with tempfile.TemporaryDirectory() as tmpdir:
-            base = Path(tmpdir)
-            self.app.config["DATA_DIR"] = str(base)
-
-            job = RAGEvaluationState(status="done", progress=100, message="ok")
-            job.results_json_path = str(base / "out.json")
-            db.session.add(job)
-            db.session.commit()
-
-            missing = self.client.get(
-                f"/admin/rag/evaluation/download/{job.id}/results",
-                headers={"Accept": "application/json"},
-            )
-            self.assertEqual(missing.status_code, 404)
-
-            # Ruta fuera de DATA_DIR -> 400
-            job.results_json_path = str(Path(tmpdir).parent / "escape.json")
-            db.session.commit()
-            bad = self.client.get(
-                f"/admin/rag/evaluation/download/{job.id}/results",
-                headers={"Accept": "application/json"},
-            )
-            self.assertEqual(bad.status_code, 400)
-
-    def test_rag_evaluation_async_success_and_failure(self):
-        """
-        Comprueba que la ejecución asíncrona de evaluaciones RAG actualiza correctamente el estado del trabajo tanto en casos de éxito como de error.
-        """
-        job = RAGEvaluationState(status="queued", progress=0, message="q")
-        db.session.add(job)
-        db.session.commit()
-
-        artifacts = SimpleNamespace(
-            output_dir=Path("."),
-            results_json_path=Path("results.json"),
-            row_results_json_path=Path("rows.json"),
-            config_json_path=Path("cfg.json"),
-            ares_questions_json_path=Path("q.json"),
-            ares_dataset_json_path=Path("d.json"),
-            ares_dataset_tsv_path=Path("d.tsv"),
-        )
-
-        with patch("app.main.code.controllers.admin.routes.run_rag_evaluation", return_value=artifacts), patch(
-            "app.main.code.controllers.admin.routes.translate_for", side_effect=lambda _l, key, **_k: key
-        ):
-            admin_routes.rag_evaluation_async(app=self.app, job_id=job.id, lang="es")
-        db.session.refresh(job)
-        self.assertEqual(job.status, "done")
-        self.assertEqual(job.progress, 100)
-
-        failing = RAGEvaluationState(status="queued", progress=0, message="q")
-        db.session.add(failing)
-        db.session.commit()
-        with patch("app.main.code.controllers.admin.routes.run_rag_evaluation", side_effect=RuntimeError("boom")), patch.object(
-            self.app.logger, "exception"
-        ):
-            admin_routes.rag_evaluation_async(app=self.app, job_id=failing.id, lang="es")
-        db.session.expire_all()
-        refreshed = db.session.get(RAGEvaluationState, failing.id)
-        self.assertEqual(refreshed.status, "failed")
 
     def test_documents_list_page_filters_use_query_paginate(self):
         """
@@ -211,7 +138,6 @@ class AdminRoutesAdditionalCoverageUnitTest(BaseAppTestCase):
         """
         doc = self.create_document(nombre="filtro.pdf")
         doc.status = "indexed"
-        doc.tipo_documento = "tipo"
         db.session.commit()
 
         response = self.client.get("/admin/documents/list?name=filtro&type=tipo&status=indexed&markdown=no&page=1")
@@ -226,4 +152,3 @@ class AdminRoutesAdditionalCoverageUnitTest(BaseAppTestCase):
         self.assertEqual(resp.status_code, 302)
         mock_submit.assert_called_once()
         self.assertEqual(mock_submit.call_args.kwargs["doc_ids"], [1])
-

@@ -192,69 +192,6 @@ class CreateAppUnitTest(BaseAppTestCase):
 
         self.assertEqual(Path(created_app.config["DATA_DIR"]).resolve(), tmp.resolve())
 
-    def test_create_app_profile_dir_chmod_and_cleanup_errors_are_ignored(self):
-        """
-        Verifica que los errores producidos durante la asignación de permisos o la limpieza de archivos temporales no impiden la creación de la aplicación.
-        """
-        import sys
-        from types import ModuleType
-
-        fake_os = ModuleType("os")
-        fake_os.name = "posix"
-        fake_os.environ = os.environ
-        fake_os.path = os.path
-        fake_os.mkdir = os.mkdir
-
-        prev_os = sys.modules.get("os")
-        sys.modules["os"] = fake_os
-        try:
-            import importlib
-
-            mod = importlib.reload(app_factory)
-            with patch("app.main.code.load_dotenv"), patch.object(mod.db, "init_app"), patch.object(
-                mod.migrate, "init_app"
-            ), patch.object(mod.mail, "init_app"), patch.object(mod.csrf, "init_app"), patch.dict(
-                os.environ,
-                {"FLASK_SESSION_SIGNER": "test-secret", "PYTHIA_TESTING": "1", "DATA_DIR": str(self._tmpdir)},
-                clear=True,
-            ), patch("pathlib.Path.chmod", side_effect=OSError), patch("pathlib.Path.unlink", side_effect=OSError):
-                created_app = mod.create_app()
-        finally:
-            if prev_os is None:
-                del sys.modules["os"]
-            else:
-                sys.modules["os"] = prev_os
-            import importlib
-
-            importlib.reload(app_factory)
-
-        self.assertIn("PROFILE_UPLOAD_FOLDER", created_app.config)
-
-    def test_create_app_raises_runtime_error_when_profile_dir_is_not_writable(self):
-        """
-        Verifica que la creación de la aplicación lanza un error en tiempo de ejecución cuando el directorio de perfiles no es escribible.
-        """
-        import tempfile
-        from pathlib import Path
-
-        tmp = Path(tempfile.mkdtemp(prefix="pythia-appinit-unwritable-"))
-        with patch("app.main.code.load_dotenv"), patch.object(app_factory.db, "init_app"), patch.object(
-            app_factory.migrate, "init_app"
-        ), patch.object(app_factory.mail, "init_app"), patch.object(app_factory.csrf, "init_app"), patch.dict(
-            os.environ,
-            {"FLASK_SESSION_SIGNER": "test-secret", "PYTHIA_TESTING": "1", "DATA_DIR": str(tmp)},
-            clear=True,
-        ):
-            # Fuerza el fallo justo al crear PROFILE_UPLOAD_FOLDER (data_dir/profiles)
-            def mkdir_side_effect(self, *args, **kwargs):
-                if str(self).endswith("profiles"):
-                    raise OSError("nope")
-                
-
-            with patch("pathlib.Path.mkdir", new=mkdir_side_effect), self.assertRaises(RuntimeError) as raised:
-                app_factory.create_app()
-
-        self.assertIn("No hay permisos de escritura", str(raised.exception))
 
     def test_login_manager_user_loader_loads_user_by_integer_id(self):
         """

@@ -160,7 +160,7 @@ class AdminRoutesUnitTest(BaseAppTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             self.app.config["DOCS_DIR"] = str(Path(tmpdir) / "docs")
 
-            base = admin_routes.pliegos_dir()
+            base = admin_routes.documents_dir()
             self.assertTrue(base.exists())
 
             with patch("app.main.code.controllers.admin.routes.DocumentosService") as mock_service:
@@ -440,4 +440,3 @@ class AdminRoutesUnitTest(BaseAppTestCase):
                 admin_routes.documentos_async(self.app, deleted_id, "admin@example.com", "http://docs.local")
 
         admin_routes.documentos_async(self.app, 9999, "admin@example.com", "http://docs.local")
-

@@ -133,17 +133,6 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         """
         cls.m = _import_prototipo()
 
-    def test_build_metadata_filter_tecnico_and_admin(self):
-        """
-        Verifica la construcción de filtros de metadatos para documentos técnicos y administrativos.
-        """
-        self.assertIsNone(self.m.build_metadata_filter())
-
-        filt = self.m.build_metadata_filter(document_id=7, structure_type="heading", page=2, level=1)
-        self.assertEqual(
-            [c.key for c in filt.must],
-            ["metadata.document_id", "metadata.type", "metadata.page", "metadata.level"],
-        )
 
     def test_service_url_from_env_builds_scheme_and_trims(self):
         """
@@ -157,14 +146,6 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(module._service_url_from_env("X_URL", "fallback"), "http://fallback")
 
-    def test_normalize_tipo_documento_canonicalizes(self):
-        """
-        Verifica la normalización de los tipos documentales a formatos canónicos internos.
-        """
-        module = self.m
-        self.assertEqual(module._normalize_tipo_documento("TÉCNICO"), "tecnico")
-        self.assertEqual(module._normalize_tipo_documento("Tecnica"), "tecnico")
-        self.assertEqual(module._normalize_tipo_documento(" ADMINISTRATIVO "), "administrativo")
 
     def test_normalize_retrieval_k_bounds(self):
         """
@@ -173,32 +154,11 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         self.assertEqual(self.m.normalize_retrieval_k(1), self.m.DEFAULT_RAG_MIN_CHUNKS)
         self.assertEqual(self.m.normalize_retrieval_k(999), 999)
 
-    def test_llm_model_resolution_and_choices(self):
-        """
-        Verifica la resolución de modelos LLM por defecto y la obtención de modelos disponibles para selección.
-        """
-        original_default = self.m.settings.DEFAULT_RAG_LLM_MODEL
-        original_models = self.m.settings.RAG_LLM_MODELS
-        try:
-            self.m.settings.DEFAULT_RAG_LLM_MODEL = "llama3:default"
-            self.m.settings.RAG_LLM_MODELS = " gemma3:4b , llama3:default, qwen3:4b-instruct , "
+    def test_llm_model_resolution(self):
+        with patch.object(self.m.settings, "DEFAULT_RAG_LLM_MODEL", "llama3.1:8b"):
+            self.assertEqual(self.m.resolve_rag_llm_model(), "llama3.1:8b")
+            self.assertEqual(self.m.resolve_rag_llm_model(" llama3.2 "), "llama3.2")
 
-            self.assertEqual(self.m.resolve_rag_llm_model(None), "llama3:default")
-            self.assertEqual(self.m.resolve_rag_llm_model("   "), "llama3:default")
-            self.assertEqual(self.m.resolve_rag_llm_model(" gemma3:4b "), "gemma3:4b")
-
-            available = self.m.get_available_rag_llm_models()
-            self.assertEqual(
-                available,
-                ["llama3:default", "gemma3:4b", "qwen3:4b-instruct"],
-            )
-            self.assertEqual(
-                self.m.get_rag_llm_model_choices(),
-                [(m, m) for m in available],
-            )
-        finally:
-            self.m.settings.DEFAULT_RAG_LLM_MODEL = original_default
-            self.m.settings.RAG_LLM_MODELS = original_models
 
     def test_build_rag_prompt_falls_back_to_general_profile(self):
         """
@@ -282,7 +242,7 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         ):
             module._make_qdrant_client()
 
-    def test_build_qdrant_metadata_filter_and_exists(self):
+    def test_build_qdrant_metadata_filter(self):
         """
         Comprueba la construcción de filtros de búsqueda en Qdrant y la detección de documentos existentes mediante metadatos.
         """
@@ -294,11 +254,6 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         f = module.build_qdrant_metadata_filter(filename="a.pdf", document_id=1)
         self.assertTrue(f.must)
 
-        module.qdrant = MagicMock()
-        module.qdrant.scroll.return_value = (["x"], None)
-        self.assertTrue(module.qdrant_exists_by_metadata(filename="a.pdf"))
-        module.qdrant.scroll.return_value = ([], None)
-        self.assertFalse(module.qdrant_exists_by_metadata(filename="a.pdf"))
 
     def test_close_qdrant_atexit_handler(self):
         """
@@ -362,15 +317,18 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         module.embedding_model = _Embed()
 
         module.qdrant = MagicMock()
-        # Fuerza collection missing para que recree
-        module.qdrant.get_collection.side_effect = RuntimeError("missing")
+        # Simula una coleccion inexistente.
+        module.qdrant.get_collection.side_effect = ValueError("missing")
 
         # get_collection_name
-        self.assertEqual(module.VectorBaseDocument.get_collection_name(), "vector_base_document")
+        default_collection = module.VectorBaseDocument.get_collection_name()
+        self.assertTrue(default_collection.startswith("vector_base_document_"))
+        with patch.object(module.settings, "TEXT_EMBEDDING_MODEL_ID", module.LEGACY_EMBEDDING_MODEL_ID):
+            self.assertEqual(module.VectorBaseDocument.get_collection_name(), "vector_base_document")
 
         # _ensure_collection para crear colección
         module.VectorBaseDocument._ensure_collection()
-        module.qdrant.recreate_collection.assert_called_once()
+        module.qdrant.create_collection.assert_called_once()
 
         doc_id = uuid4()
         doc = module.VectorBaseDocument(id=doc_id, content="txt", embedding=[0.1, 0.2, 0.3], metadata={"a": 1})
@@ -433,130 +391,6 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         self.assertEqual(lazy.ping(), "pong")
         client.ping.assert_called_once()
 
-    def test_index_pdf_success_and_failures(self):
-        """
-        Comprueba la indexación de documentos PDF y la gestión de errores durante el proceso.
-        """
-        module = self.m
-
-        class _Page:
-            def __init__(self, text):
-                """
-                Simula una página de un PDF con un método extract_text que devuelve el texto de la página.
-                """
-                self._text = text
-
-            def extract_text(self):
-                """
-                Simula la extracción de texto de una página PDF, devolviendo el texto predefinido para esta página.
-                """
-                return self._text
-
-        class _Reader:
-            def __init__(self, meta, pages):
-                """
-                Simula un lector de PDF con metadatos y páginas, proporcionando acceso a ambos a través de atributos.
-                """
-                self.metadata = meta
-                self.pages = pages
-
-        with (
-            patch.object(module, "PdfReader", side_effect=RuntimeError("read")),
-            patch.object(module, "timed_block"),
-        ):
-            self.assertEqual(module.index_pdf(Path("doc.pdf")), [])
-
-        with (
-            patch.object(module, "PdfReader", return_value=_Reader({}, [_Page("   ")])),
-            patch.object(module, "timed_block"),
-        ):
-            self.assertEqual(module.index_pdf(Path("doc.pdf")), [])
-
-        with (
-            patch.object(module, "PdfReader", return_value=_Reader({"/Title": "T"}, [_Page("texto")])),
-            patch.object(module, "timed_block"),
-            patch.object(module, "chunk_text", side_effect=RuntimeError("chunk")),
-        ):
-            self.assertEqual(module.index_pdf(Path("doc.pdf")), [])
-
-        with (
-            patch.object(module, "PdfReader", return_value=_Reader({"/Title": "T"}, [_Page("texto")])),
-            patch.object(module, "timed_block"),
-            patch.object(module, "chunk_text", return_value=["a", "b"]),
-            patch.object(module, "embedding_model", return_value=[[1.0]]),
-        ):
-            self.assertEqual(module.index_pdf(Path("doc.pdf")), [])
-
-        with (
-            patch.object(module, "PdfReader", return_value=_Reader({"/Title": "T"}, [_Page("texto")])),
-            patch.object(module, "timed_block"),
-            patch.object(module, "chunk_text", return_value=["a", "b"]),
-            patch.object(module, "embedding_model", return_value=[[1.0], [2.0]]),
-            patch.object(module, "pdf_sha256", return_value="sha"),
-            patch.object(module.VectorBaseDocument, "save_many") as mock_save_many,
-        ):
-            docs = module.index_pdf(Path("doc.pdf"), document_id=5, numero_expediente="EXP", tipo_documento="admin")
-        self.assertEqual(len(docs), 2)
-        self.assertEqual(docs[0].metadata["document_id"], 5)
-        self.assertEqual(docs[0].metadata["segment_index"], 0)
-        self.assertEqual(docs[0].metadata["page"], 1)
-        self.assertEqual(docs[0].metadata["numero_expediente"], "EXP")
-        self.assertEqual(docs[0].metadata["tipo_documento"], "administrativo")
-        self.assertIn("keywords", docs[0].metadata)
-        mock_save_many.assert_called_once()
-
-    def test_pdf_sha256_matches_hashlib(self):
-        """
-        Verifica el cálculo correcto de hashes SHA-256 para documentos PDF.
-        """
-        module = self.m
-        with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp) / "a.pdf"
-            content = b"pdf-bytes"
-            p.write_bytes(content)
-            expected = hashlib.sha256(content).hexdigest()
-            self.assertEqual(module.pdf_sha256(p), expected)
-
-    def test_index_pliegos_dir_counts_new_modified_omitted_and_errors(self):
-        """
-        Comprueba la indexación masiva de directorios de pliegos y el cálculo de estadísticas de procesamiento.
-        """
-        module = self.m
-        with self.assertRaises(SystemExit):
-            module.index_pliegos_dir(Path("missing-dir"))
-
-        with (
-            patch.object(module.VectorBaseDocument, "_ensure_collection"),
-            patch.object(module, "pdf_sha256", side_effect=lambda p: f"hash-{p.name}"),
-            patch.object(module, "qdrant_has_same_hash", side_effect=lambda fn, h: fn == "same.pdf"),
-            patch.object(module, "qdrant_has_filename", side_effect=lambda fn: fn in {"same.pdf", "mod.pdf"}),
-            patch.object(module, "qdrant_delete_by_filename") as mock_delete,
-        ):
-            def fake_index_pdf(path, **_kwargs):
-                """
-                Simula la indexación de PDFs con resultados predefinidos según el nombre del archivo para probar el conteo de estadísticas 
-                en la indexación masiva.
-                """
-                if path.name == "err.pdf":
-                    return []
-                return [object(), object()]
-
-            with patch.object(module, "index_pdf", side_effect=fake_index_pdf):
-                import tempfile
-
-                with tempfile.TemporaryDirectory() as tmp:
-                    d = Path(tmp)
-                    for name in ("same.pdf", "mod.pdf", "new.pdf", "err.pdf"):
-                        (d / name).write_bytes(b"x")
-                    summary = module.index_pliegos_dir(d)
-
-        self.assertEqual(summary["pdfs_total"], 4)
-        self.assertEqual(summary["pdfs_omitidos"], 1)
-        self.assertEqual(summary["pdfs_modificados"], 1)
-        self.assertEqual(summary["pdfs_nuevos"], 2)
-        self.assertEqual(summary["chunks_guardados"], 4)
-        self.assertEqual(summary["pdfs_error_o_sin_texto"], 1)
-        mock_delete.assert_called_once_with("mod.pdf")
 
     def test_index_markdown_empty_success_errors(self):
         """
@@ -592,8 +426,6 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
                 "# Hola",
                 filename="doc.md",
                 document_id=7,
-                numero_expediente="EXP",
-                tipo_documento="tecnico",
                 sha256="sha",
                 title="Titulo",
             )
@@ -603,21 +435,10 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         self.assertEqual(docs[0].metadata["type"], "paragraph")
         self.assertEqual(docs[0].metadata["text"], "a")
         self.assertEqual(docs[0].metadata["structure"]["type"], "paragraph")
-        self.assertEqual(docs[0].metadata["numero_expediente"], "EXP")
-        self.assertEqual(docs[0].metadata["tipo_documento"], "tecnico")
         self.assertIn("keywords", docs[0].metadata)
         self.assertEqual(docs[0].content, "a")
         mock_save_many.assert_called_once()
 
-    def test_qdrant_has_filename_and_same_hash_delegate(self):
-        """
-        Comprueba la detección de documentos existentes mediante nombre de archivo o hash.
-        """
-        module = self.m
-        with patch.object(module, "qdrant_exists_by_metadata", return_value=True) as mock_exists:
-            self.assertTrue(module.qdrant_has_filename("a.pdf"))
-            self.assertTrue(module.qdrant_has_same_hash("a.pdf", "sha"))
-        self.assertEqual(mock_exists.call_count, 2)
 
     def test_import_fallback_qdrant_http_exceptions_defines_classes(self):
         """
@@ -1709,7 +1530,7 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
             max_input_length = 8
             tokenizer = SimpleNamespace(tokenize=lambda s: s.split())
 
-            def __call__(self, _text, to_list=True):
+            def __call__(self, _text, to_list=True, *, is_query=False):
                 """
                 Simula la generación de embeddings para un texto dado, devolviendo un vector de tamaño fijo para probar la 
                 recuperación de fragmentos relevantes aplicando filtros de similitud.
@@ -1735,7 +1556,11 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
             el procesamiento de la consulta.
             """
             await asyncio.sleep(0)
-            return "respuesta"
+            if _prompt.startswith("Redacta"):
+                return '{"respuesta":"La respuesta es **ctx** [1]."}'
+            if _prompt.startswith("Verifica la respuesta"):
+                return '{"responde":true}'
+            return '{"citas":[{"fragmento":1,"frases":[1]}]}'
 
         resource_priority = types.ModuleType("app.main.code.services.resource_priority")
 
@@ -1765,10 +1590,191 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
             "sys.modules",
             {"app.main.code.services.resource_priority": resource_priority},
         ):
-            res = asyncio.run(self.m.obtener_mejor_chunk(" pregunta ", on_status=statuses.append, tipo_documento="tecnico"))
+            res = asyncio.run(self.m.obtener_mejor_chunk(" pregunta ", on_status=statuses.append))
 
-        self.assertEqual(res["answer"], "respuesta")
+        self.assertEqual(res["answer"], "La respuesta es **ctx** [1].")
+        self.assertEqual(res["retrieved"][0]["cited_quotes"], ["ctx"])
         self.assertTrue(statuses)
+
+    def test_verified_answer_rejects_an_invented_or_unavailable_citation(self):
+        fragments = [{"ranking": 1, "chunk": "El plazo es de quince dias."}]
+        invalid = [
+            "The deadline is 30 days.",
+            '{"citas":[]}',
+            '{"citas":[{"fragmento":1,"texto":"El plazo es de treinta dias."}]}',
+            '{"citas":[{"fragmento":2,"texto":"El plazo es de quince dias."}]}',
+        ]
+        for answer in invalid:
+            with self.subTest(answer=answer):
+                self.assertEqual(
+                    self.m.verified_rag_answer(answer, fragments),
+                    self.m.RAG_INSUFFICIENT_EVIDENCE,
+                )
+                self.assertNotIn("cited_quotes", fragments[0])
+
+    def test_verified_answer_resolves_numbered_source_without_copying_model_text(self):
+        fragments = [{"ranking": 1, "chunk": "El minimo es 7,0. Hay excepciones."}]
+        raw = '{"citas":[{"fragmento":"[CHUNK #1 | score=0.56]","frases":[1,99]}]}'
+        answer = self.m.verified_rag_answer(raw, fragments)
+        self.assertIn("> El minimo es 7,0.", answer)
+        self.assertEqual(fragments[0]["cited_quotes"], ["El minimo es 7,0."])
+
+    def test_chat_answer_rejects_unknown_citation_and_unsupported_draft(self):
+        for replies in [
+            ['{"respuesta":"La nota minima es 7 [4]."}'],
+            ['{"respuesta":"La nota minima es 9 [1]."}', '{"responde":false}'],
+        ]:
+            with self.subTest(replies=replies), patch.object(
+                self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock,
+            ) as generate:
+                generate.side_effect = replies
+                answer, cited = asyncio.run(self.m._compose_chat_answer(
+                    "Que nota es necesaria?", {1: {"citas": ["La nota minima es 7."]}}, model="test-model",
+                ))
+                self.assertEqual(answer, self.m.RAG_INSUFFICIENT_EVIDENCE)
+                self.assertEqual(cited, set())
+
+    def test_rag_recovers_when_model_does_not_select_valid_excerpts(self):
+        point = SimpleNamespace(
+            id=uuid4(), score=.65, payload={"content": "Se publica en el boletin oficial.", "metadata": {}},
+        )
+        with (
+            patch.object(self.m, "recuperacion_chunk_con_scores", return_value=[point]),
+            patch.object(self.m, "_prepare_ollama_model", new_callable=unittest.mock.AsyncMock),
+            patch.object(self.m, "get_ollama_effective_execution_device", new_callable=unittest.mock.AsyncMock),
+            patch.object(self.m, "ask_rag_llm", new_callable=unittest.mock.AsyncMock, return_value='{"citas":[]}'),
+            patch.object(self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock) as generate,
+        ):
+            generate.side_effect = [
+                '{"respuesta":"El premio se publica en el boletin oficial [1]."}',
+                '{"responde":true}',
+            ]
+            result = asyncio.run(self.m.obtener_mejor_chunk("Donde publican el premio?"))
+
+        self.assertIn("boletin oficial [1]", result["answer"])
+        self.assertEqual(result["retrieved"][0]["cited_quotes"], ["Se publica en el boletin oficial."])
+        self.assertEqual(generate.await_count, 2)
+
+    def test_rag_looks_for_article_body_when_first_search_only_returns_heading(self):
+        heading = SimpleNamespace(
+            id=uuid4(), score=.65, payload={"content": "## Publicacion", "metadata": {}},
+        )
+        body = SimpleNamespace(
+            id=uuid4(), score=.39, payload={"content": "Se publica en el boletin oficial.", "metadata": {}},
+        )
+        with (
+            patch.object(self.m, "recuperacion_chunk_con_scores", side_effect=[[heading], [heading, body]]) as retrieve,
+            patch.object(self.m, "_prepare_ollama_model", new_callable=unittest.mock.AsyncMock),
+            patch.object(self.m, "get_ollama_effective_execution_device", new_callable=unittest.mock.AsyncMock),
+            patch.object(self.m, "ask_rag_llm", new_callable=unittest.mock.AsyncMock,
+                         return_value='{"citas":[{"fragmento":1,"frases":[1]}]}'),
+            patch.object(self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock) as generate,
+        ):
+            generate.side_effect = [
+                '{"respuesta":"Se publica en el boletin oficial [1]."}',
+                '{"responde":true}',
+            ]
+            result = asyncio.run(self.m.obtener_mejor_chunk("Donde publican los premios?"))
+
+        self.assertIn("boletin oficial [1]", result["answer"])
+        self.assertEqual(len(result["retrieved"]), 1)
+        self.assertLess(retrieve.call_args_list[1].kwargs["min_similarity"],
+                        retrieve.call_args_list[0].kwargs["min_similarity"])
+
+    def test_chat_answer_discards_uncited_sentences_before_verifying(self):
+        with patch.object(self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock) as generate:
+            generate.side_effect = [
+                '{"respuesta":"La comision concede el premio. El Consejo de Gobierno resuelve [1]."}',
+                '{"responde":true}',
+            ]
+            answer, cited = asyncio.run(self.m._compose_chat_answer(
+                "Quien resuelve?",
+                {1: {"citas": ["El Consejo de Gobierno resuelve."]}}, model="test-model",
+            ))
+        self.assertEqual(answer, "El Consejo de Gobierno resuelve [1].")
+        self.assertEqual(cited, {1})
+        self.assertNotIn("La comision concede", generate.await_args.args[0])
+
+    def test_short_followup_finds_definition_with_conversation_topic(self):
+        points = [
+            {"ranking": 1, "title": "Normativa de premios extraordinarios de Grado",
+             "chunk": "Articulo 1. Objeto La presente normativa regula el reconocimiento.",
+             "metadata": {}},
+        ]
+        answer = self.m._document_definition(
+            "que es el premio estraordinario", points,
+            retrieval_query="que es el premio estraordinario\nComo solicitar el premio extraordinario del grado",
+        )
+        self.assertIn("La presente normativa regula el reconocimiento.", answer)
+        self.assertEqual(self.m._question_intent("Cuanto cuesta solicitar el premio?"), None)
+        self.assertEqual(self.m._question_intent("Como tengo que pedir el premio?"), "application")
+
+    def test_request_about_application_preserves_documented_award_procedure(self):
+        point = SimpleNamespace(
+            id=uuid4(), score=.65, payload={
+                "content": "El Consejo de Gobierno resuelve al finalizar el curso.",
+                "metadata": {"section_path": ["Competencia"]},
+            },
+        )
+        with (
+            patch.object(self.m, "recuperacion_chunk_con_scores", return_value=[point]),
+            patch.object(self.m, "_prepare_ollama_model", new_callable=unittest.mock.AsyncMock),
+            patch.object(self.m, "get_ollama_effective_execution_device", new_callable=unittest.mock.AsyncMock),
+            patch.object(self.m, "ask_rag_llm", new_callable=unittest.mock.AsyncMock) as select,
+            patch.object(self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock) as generate,
+        ):
+            generate.side_effect = [
+                '{"respuesta":"Los fragmentos consultados no especifican una solicitud individual. '
+                'El Consejo de Gobierno resuelve al finalizar el curso [1]."}',
+                '{"responde":true}',
+            ]
+            result = asyncio.run(self.m.obtener_mejor_chunk("Como solicitar el premio?"))
+
+        select.assert_not_awaited()
+        self.assertIn("no especifican una solicitud individual", result["answer"])
+        self.assertIn("Consejo de Gobierno", result["answer"])
+        self.assertTrue(result["retrieved"][0]["cited_quotes"])
+
+    def test_compound_question_searches_eligibility_and_assessment_separately(self):
+        title = "Normativa de premios extraordinarios de Grado"
+        question = (
+            "Acabo de finalizar el grado y quiero pedir el premio extraordinario. "
+            "Dime que se valora y quien puede optar a ello."
+        )
+
+        def point(content, section):
+            return SimpleNamespace(
+                id=uuid4(), score=.65, payload={
+                    "content": content,
+                    "metadata": {"document_id": 1, "title": title, "section_path": [section]},
+                },
+            )
+
+        introductory = point("El premio se publica en el boletin.", "Publicacion")
+        eligibility = point("La nota minima es de 7,0.", "Premios")
+        assessment = point("Se valora la media del expediente.", "Media del expediente")
+        with (
+            patch.object(self.m, "recuperacion_chunk_con_scores",
+                         side_effect=[[introductory], [eligibility], [assessment]]) as retrieve,
+            patch.object(self.m, "_prepare_ollama_model", new_callable=unittest.mock.AsyncMock),
+            patch.object(self.m, "get_ollama_effective_execution_device", new_callable=unittest.mock.AsyncMock),
+            patch.object(self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock) as generate,
+        ):
+            generate.side_effect = [
+                '{"elegibilidad":[{"texto":"La nota minima es de 7,0","fuentes":[1]}],'
+                '"valoracion":[{"texto":"Se valora la media del expediente","fuentes":[2]}]}',
+                '{"responde":true}',
+            ]
+            result = asyncio.run(self.m.obtener_mejor_chunk(
+                question, prior_questions=["Como pedir el premio extraordinario"],
+                conversation_topic="Premio extraordinario de grado",
+            ))
+
+        self.assertIn("Premio extraordinario de grado", str(generate.await_args_list[0]))
+        self.assertIn("7,0 [1]", result["answer"])
+        self.assertIn("media del expediente [2]", result["answer"])
+        self.assertEqual([call.kwargs["document_id"] for call in retrieve.call_args_list[1:]], [1, 1])
+        self.assertEqual([item["ranking"] for item in result["retrieved"] if item.get("cited_quotes")], [1, 2])
 
     def test_raise_helpers_cover_all_raise_paths(self):
         """

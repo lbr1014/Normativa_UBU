@@ -36,62 +36,6 @@ class RAGServiceUnitTest(BaseAppTestCase):
         self.assertEqual(service.normalize_text(None), "")
         self.assertEqual(service.normalize_text("  Técnico   Ágil\nMunicipal  "), "tecnico agil municipal")
 
-    def test_detect_tipo_documento_is_legacy_noop(self):
-        """
-        Comprueba la detección automática del tipo documental asociado a una consulta distinguiendo entre pliegos 
-        administrativos y técnicos.
-        """
-        self.assertIsNone(service.detect_tipo_documento("Resume el documento administrativo"))
-        self.assertIsNone(service.detect_tipo_documento("Compara el pliego administrativo y el pliego tecnico"))
-
-    def test_guided_query_profile_retrieval_limits(self):
-        """
-        Verifica la identificación de perfiles de consulta guiada y la asignación de límites de recuperación
-        adecuados para cada tipo de pregunta.
-        """
-        self.assertEqual(
-            service.detect_guided_query_profile("Haz un resumen general y detallado del documento"),
-            ("summary", 80),
-        )
-        self.assertEqual(
-            service.detect_guided_query_profile("Dime los importes y presupuestos"),
-            ("amounts", 18),
-        )
-        self.assertEqual(
-            service.detect_guided_query_profile("Pregunta libre sin perfil"),
-            ("general", 20),
-        )
-        self.assertEqual(service.normalize_guided_retrieval_k("general", 1), 5)
-        self.assertEqual(service.normalize_guided_retrieval_k("criteria", 999), 20)
-        self.assertEqual(service.normalize_guided_retrieval_k("summary", 80), 80)
-
-    def test_extract_and_resolve_expediente_edge_cases(self):
-        """
-        Comprueba la extracción y resolución de números de expediente en situaciones límite o formatos incompletos.
-        """
-        self.assertIsNone(service.extract_expediente_candidate("sin mencion de expediente"))
-        self.assertIsNone(service.resolve_numero_expediente("pregunta sin expediente"))
-        self.assertEqual(
-            service.extract_expediente_candidate("expediente EXP-1 sobre pliegos"),
-            "EXP-1",
-        )
-        self.assertEqual(
-            service.resolve_numero_expediente("expediente ABC-2026"),
-            None,
-        )
-
-    def test_extract_and_resolve_expediente_candidate(self):
-        """
-        Verifica la detección y resolución correcta de expedientes presentes en preguntas formuladas por el usuario.
-        """
-        self.assertEqual(
-            service.extract_expediente_candidate('Busca el expediente "EXP/2026-001"'),
-            "EXP/2026-001",
-        )
-        self.assertIsNone(
-            service.resolve_numero_expediente("Dame el expediente EXP 2026 001"),
-        )
-        self.assertIsNone(service.extract_expediente_candidate(""))
 
     def test_validate_question_returns_localized_errors(self):
         """
@@ -205,28 +149,7 @@ class RAGServiceUnitTest(BaseAppTestCase):
         self.assertEqual(result["qdrant_point_id"], "qid-best")
         self.assertEqual(Consulta.query.count(), 1)
         _, kwargs = mock_obtener.call_args
-        self.assertNotIn("numero_expediente", kwargs)
-        self.assertNotIn("tipo_documento", kwargs)
 
-    def test_rag_answer_extracts_doc_type_override_marker(self):
-        """
-        Comprueba la detección de marcadores explícitos que fuerzan el tipo documental utilizado 
-        durante la recuperación de contexto.
-        """
-        user = self.create_user()
-        mock_obtener = AsyncMock(return_value={"answer": "ok", "retrieved": [], "execution_device": "CPU"})
-
-        with patch("app.main.code.services.rag.service.obtener_mejor_chunk", mock_obtener):
-            asyncio.run(
-                service.rag_answer(
-                    "  [doc_type=Administrativo]  Resume el documento  ",
-                    user_id=user.id,
-                )
-            )
-
-        _args, kwargs = mock_obtener.call_args
-        self.assertNotIn("tipo_documento", kwargs)
-        self.assertEqual(_args[0], "Resume el documento")
 
     def test_rag_answer_returns_validation_error_without_calling_rag(self):
         """

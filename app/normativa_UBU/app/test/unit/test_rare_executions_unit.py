@@ -19,7 +19,7 @@ from flask import Flask
 
 
 class CreateAppPathsUnitTest(unittest.TestCase):
-    def test_create_app_uses_data_dir_for_profiles_and_docs(self):
+    def test_create_app_uses_data_dir_for_docs(self):
         """
         Verifica que la aplicación configura correctamente los directorios de datos, documentos y perfiles utilizando las rutas definidas en la configuración.
         """
@@ -44,144 +44,6 @@ class CreateAppPathsUnitTest(unittest.TestCase):
 
             self.assertEqual(Path(app.config["DATA_DIR"]).resolve(), data_dir.resolve())
             self.assertEqual(Path(app.config["DOCS_DIR"]).resolve(), (data_dir / "pliegos").resolve())
-            self.assertEqual(
-                Path(app.config["PROFILE_UPLOAD_FOLDER"]).resolve(), (data_dir / "profiles").resolve()
-            )
-            self.assertTrue(Path(app.config["PROFILE_UPLOAD_FOLDER"]).exists())
-
-
-class RagRoutesPayloadsUnitTest(unittest.TestCase):
-    def test_build_expediente_type_payload_aggregates_and_sorts(self):
-        """
-        Comprueba que la construcción de la estructura de tipos documentales agrupa correctamente los tipos asociados a cada expediente.
-        """
-        from app.main.code.controllers.rag import routes as rag_routes
-
-        self.assertEqual(rag_routes.build_expediente_type_payload(), {})
-
-    def test_build_model_usage_index_payload_counts_months_global(self):
-        """
-        Verifica el cálculo de estadísticas de uso de modelos agrupadas por periodo temporal.
-        """
-        from app.main.code.controllers.rag import routes as rag_routes
-
-        class _Job:
-            def __init__(self, created_at, model_name=None, result_payload=None, user_id=1):
-                """
-                Simula un objeto de trabajo con atributos relevantes para el cálculo de uso de modelos.
-                """
-                self.created_at = created_at
-                self.model_name = model_name
-                self.result_payload = result_payload
-                self.user_id = user_id
-
-        now = datetime.now(timezone.utc)
-        jobs = [
-            _Job(created_at=now, model_name="m1", user_id=1),
-            _Job(created_at=now, model_name="m1", user_id=2),
-            _Job(created_at=now, model_name="", result_payload={"model": "m2"}, user_id=1),
-        ]
-
-        base_query = MagicMock()
-        base_query.filter.return_value = base_query
-        base_query.order_by.return_value = base_query
-        base_query.all.return_value = jobs
-
-        with patch.object(rag_routes, "RAGQueryState") as mock_state, patch(
-            "app.main.code.controllers.rag.routes.current_user",
-            new=types.SimpleNamespace(is_admin=False, id=1),
-        ):
-            mock_state.query.filter.return_value = base_query
-            payload = rag_routes.build_model_usage_index_payload(months=2)
-
-        self.assertEqual(len(payload["labels"]), 2)
-        # La query está mockeada, así que se devuelven jobs de varios usuarios para cubrir el agregado por mes/modelo.
-        self.assertEqual(payload["series"]["m1"][-1], 2)
-        self.assertEqual(payload["series"]["m2"][-1], 1)
-
-
-class MainRoutesHelpersUnitTest(unittest.TestCase):
-    def test_history_filters_normalizes_sort_and_device(self):
-        """
-        Comprueba la normalización de filtros utilizados en el historial de consultas, incluyendo ordenación y dispositivo de ejecución.
-        """
-        from app.main.code.controllers.main import routes as main_routes
-
-        app = Flask(__name__)
-        with app.test_request_context(
-            "/history?sort=invalid&device=gpu&user_id=1&date=2026-01-01&model=x"
-        ), patch(
-            "app.main.code.controllers.main.routes.current_user",
-            new=types.SimpleNamespace(is_admin=True),
-        ):
-            filters = main_routes._history_filters()
-
-        self.assertEqual(filters["sort"], main_routes.HISTORY_SORT_DATE_DESC)
-        self.assertEqual(filters["device"], "GPU")
-
-    def test_profile_initial_prefers_name_then_email_then_fallback(self):
-        """
-        Verifica la obtención de la inicial utilizada en los perfiles de usuario a partir del nombre, correo electrónico o identificador.
-        """
-        from app.main.code.controllers.main import routes as main_routes
-
-        u1 = types.SimpleNamespace(nombre=" Lydia ", email="a@b.com")
-        u2 = types.SimpleNamespace(nombre="", email=" mail@example.com ")
-        u3 = types.SimpleNamespace(nombre=None, email=None, id=7)
-
-        self.assertEqual(main_routes._profile_initial(u1), "L")
-        self.assertEqual(main_routes._profile_initial(u2), "M")
-        self.assertEqual(main_routes._profile_initial(u3), "U")
-
-    def test_save_profile_image_rejects_invalid_extension(self):
-        """
-        Comprueba que se rechazan imágenes de perfil con extensiones no permitidas.
-        """
-        from app.main.code.controllers.main import routes as main_routes
-
-        storage = types.SimpleNamespace(filename="avatar.exe")
-        self.assertIsNone(main_routes._save_profile_image(storage))
-
-    def test_delete_profile_image_noop_on_empty(self):
-        """
-        Verifica que la eliminación de imágenes de perfil no produce errores cuando no existe ninguna imagen asociada al usuario.
-        """
-        from app.main.code.controllers.main import routes as main_routes
-
-        app = Flask(__name__)
-        app.config["PROFILE_UPLOAD_FOLDER"] = Path(tempfile.gettempdir()) / "profiles-test"
-        with app.app_context():
-            main_routes._delete_profile_image(None)
-            main_routes._delete_profile_image("")
-
-    def test_apply_history_sort_falls_back_to_date_desc(self):
-        """
-        Comprueba que se utiliza la ordenación por fecha descendente cuando se recibe un criterio de ordenación inválido.
-        """
-        from app.main.code.controllers.main import routes as main_routes
-
-        query = MagicMock()
-        main_routes._apply_history_sort(query, "unknown")
-        query.order_by.assert_called_once()
-
-    def test_display_name_for_donut_prefers_nombre_then_email_then_id(self):
-        """
-        Verifica la generación de nombres mostrados en gráficos estadísticos utilizando nombre, correo o identificador como prioridad.
-        """
-        from app.main.code.controllers.main import routes as main_routes
-
-        self.assertEqual(
-            main_routes.display_name_for_donut(types.SimpleNamespace(nombre="N", email="e", id=1)),
-            "N",
-        )
-        self.assertEqual(
-            main_routes.display_name_for_donut(types.SimpleNamespace(nombre="", email="e", id=1)),
-            "e",
-        )
-        self.assertEqual(
-            main_routes.display_name_for_donut(types.SimpleNamespace(nombre=None, email=None, id=3)),
-            "Usuario 3",
-        )
 
 
 class AdminRoutesHelpersUnitTest(unittest.TestCase):
@@ -278,23 +140,6 @@ class ChunkModelUnitTest(unittest.TestCase):
             self.assertEqual(found2.segment_index, 2)
 
 
-class DocumentosServiceUnitTest(unittest.TestCase):
-    def test_update_vector_db_honors_should_cancel(self):
-        """
-        Verifica que la actualización de la base de datos vectorial respeta las solicitudes de cancelación durante su ejecución.
-        """
-        from app.main.code.services.documentos import (
-            DocumentosService,
-            JobCancelledError,
-        )
-
-        svc = DocumentosService(Path("."), index_pliegos_dir=MagicMock(), delete_chunks=MagicMock(), markdown_converter=MagicMock())
-        with patch("app.main.code.services.documentos.Documento") as mock_doc:
-            mock_doc.query.filter.return_value.all.return_value = [MagicMock(nombre="doc", path="x", status="cargado")]
-            with self.assertRaises(JobCancelledError):
-                svc.update_vector_db(should_cancel=lambda: True)
-
-
 class PrototipoRAGOllamaDeviceUnitTest(unittest.TestCase):
     def test_effective_device_reads_ps_size_vram(self):
         """
@@ -367,5 +212,3 @@ class PrototipoRAGOllamaDeviceUnitTest(unittest.TestCase):
         with patch.object(pr.httpx, "AsyncClient", return_value=_Client(payload2)):
             device = asyncio.run(pr.get_ollama_effective_execution_device(model_name="m"))
         self.assertEqual(device, "CPU")
-
-

@@ -9,7 +9,6 @@ electrónicos duplicados, credenciales incorrectas, usuarios inexistentes y toke
 
 from unittest.mock import patch
 
-from app.main.code.controllers.auth.routes import generate_reset_token
 from app.main.code.extensions import db
 from app.main.code.model.user import User
 from app.test.support import BaseAppTestCase
@@ -114,87 +113,3 @@ class AuthRoutesIntegrationTest(BaseAppTestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertIn("/pagina_principal", response.headers["Location"])
-
-    @patch("app.main.code.controllers.auth.routes.mail.send")
-    def test_forgot_password_sends_email_when_user_exists(self, mock_send):
-        """
-        Verifica que se envía correctamente un correo electrónico de recuperación cuando la dirección indicada pertenece a un usuario registrado.
-        """
-        self.create_user(email="reset@example.com")
-
-        response = self.client.post(
-            "/forgot-password",
-            data={"email": "reset@example.com"},
-            follow_redirects=False,
-        )
-
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/login", response.headers["Location"])
-        mock_send.assert_called_once()
-
-    @patch("app.main.code.controllers.auth.routes.mail.send")
-    def test_forgot_password_get_and_unknown_email_do_not_send_email(self, mock_send):
-        """
-        Comprueba la visualización del formulario de recuperación y que no se envían correos cuando el usuario solicitado no existe.
-        """
-        get_response = self.client.get("/forgot-password")
-        unknown_response = self.client.post(
-            "/forgot-password",
-            data={"email": "unknown@example.com"},
-            follow_redirects=False,
-        )
-
-        self.assertEqual(get_response.status_code, 200)
-        self.assertEqual(unknown_response.status_code, 200)
-        mock_send.assert_not_called()
-
-    def test_reset_password_updates_password(self):
-        """
-        Verifica que el restablecimiento de contraseña actualiza correctamente las credenciales del usuario cuando se utiliza un token válido.
-        """
-        user = self.create_user(email="recover@example.com")
-        with self.app.app_context():
-            token = generate_reset_token(user.email)
-
-        response = self.client.post(
-            f"/reset-password/{token}",
-            data={"password": NEW_PW, "confirm_password": NEW_PW},
-            follow_redirects=False,
-        )
-
-        self.assertEqual(response.status_code, 302)
-        db.session.refresh(user)
-        self.assertTrue(user.check_password(NEW_PW))
-
-    def test_reset_password_get_renders_form_for_valid_token(self):
-        """
-        Comprueba que se muestra correctamente el formulario de restablecimiento cuando se accede mediante un token de recuperación válido.
-        """
-        user = self.create_user(email="recover-get@example.com")
-        with self.app.app_context():
-            token = generate_reset_token(user.email)
-
-        response = self.client.get(f"/reset-password/{token}")
-
-        self.assertEqual(response.status_code, 200)
-
-    def test_reset_password_redirects_for_invalid_token(self):
-        """
-        Verifica que los tokens inválidos provocan la redirección al flujo de recuperación de contraseña.
-        """
-        response = self.client.get("/reset-password/token-invalido", follow_redirects=False)
-
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/forgot-password", response.headers["Location"])
-
-    def test_reset_password_redirects_when_token_user_no_longer_exists(self):
-        """
-        Comprueba que el sistema rechaza correctamente los tokens asociados a usuarios inexistentes o eliminados.
-        """
-        with self.app.app_context():
-            token = generate_reset_token("missing-user@example.com")
-
-        response = self.client.get(f"/reset-password/{token}", follow_redirects=False)
-
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/forgot-password", response.headers["Location"])

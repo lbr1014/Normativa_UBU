@@ -71,11 +71,11 @@ def _install_rag_stub() -> None:
         model: str = "fake-model",
         should_cancel=None,
         on_status=None,
-        numero_expediente=None,
-        tipo_documento=None,
         query_profile="general",
         retrieval_k=10,
         min_similarity=None,
+        prior_questions=None,
+        conversation_topic="",
     ) -> dict:
         """
         Genera una respuesta simulada del sistema RAG devolviendo información ficticia sobre la consulta, los filtros aplicados y el entorno de ejecución.
@@ -98,8 +98,6 @@ def _install_rag_stub() -> None:
             "retrieval_k": retrieval_k,
             "min_similarity": min_similarity,
             "applied_filters": {
-                "numero_expediente": numero_expediente,
-                "tipo_documento": tipo_documento,
             },
         }
 
@@ -109,15 +107,8 @@ def _install_rag_stub() -> None:
     module.embedding_model = _EmbeddingModel()
     module.resolve_rag_llm_model = lambda model=None: (model or "fake-model").strip() or "fake-model"
     module.get_ollama_execution_device = lambda: "CPU"
-    module.get_rag_llm_model_choices = lambda: [
-        ("fake-model", "fake-model"),
-        ("gemma3:4b", "gemma3:4b"),
-        ("qwen3:4b-instruct", "qwen3:4b-instruct"),
-    ]
     module.qdrant_get_payloads = lambda point_ids: {}
     module.qdrant_delete_by_filename = lambda filename: None
-    module.index_pliegos_dir = lambda path: {}
-    module.index_pdf = lambda *args, **kwargs: []
     module.index_markdown = lambda *args, **kwargs: []
     module.obtener_mejor_chunk = obtener_mejor_chunk
     sys.modules["app.main.code.services.rag.PrototipoRAG"] = module
@@ -264,8 +255,6 @@ class BaseAppTestCase(unittest.TestCase):
             hash=kwargs.get("hash", "hash-doc"),
             status=kwargs.get("status", "cargado"),
             error_message=kwargs.get("error_message"),
-            numero_expediente=kwargs.get("numero_expediente"),
-            tipo_documento=kwargs.get("tipo_documento"),
         )
         db.session.add(document)
         db.session.commit()
@@ -283,8 +272,6 @@ class BaseAppTestCase(unittest.TestCase):
             doc_sha256=kwargs.get("doc_sha256", "hash-doc"),
             n_chars=kwargs.get("n_chars", 10),
             n_tokens=kwargs.get("n_tokens", 3),
-            numero_expediente=kwargs.get("numero_expediente"),
-            tipo_documento=kwargs.get("tipo_documento"),
         )
         db.session.add(chunk)
         db.session.commit()

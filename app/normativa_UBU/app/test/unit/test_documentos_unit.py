@@ -26,7 +26,6 @@ from app.main.code.services.documentos import (
     extract_document_metadata_from_markdown,
     extract_document_title_from_markdown,
     extract_pdf_footer_date,
-    infer_document_metadata_from_filename,
     update_sql,
 )
 from app.test.support import BaseAppTestCase
@@ -39,26 +38,10 @@ class DocumentosServiceUnitTest(BaseAppTestCase):
         """
         return DocumentosService(
             self._docs_dir,
-            index_pliegos_dir=lambda path: {},
             delete_chunks=MagicMock(),
             markdown_converter=MagicMock(),
         )
 
-    def test_infer_document_metadata_from_filename(self):
-        """
-        Verifica la extracción de metadatos documentales a partir del nombre del archivo y la normalización del texto asociado.
-        """
-        self.assertEqual(
-            infer_document_metadata_from_filename("EXP-123__Pliego_de_clausulas_administrativas_1.pdf"),
-            (None, None),
-        )
-        self.assertEqual(
-            infer_document_metadata_from_filename("EXP-123__Pliego_de_prescripciones_tecnicas_2.pdf"),
-            (None, None),
-        )
-        self.assertEqual(infer_document_metadata_from_filename("sin_metadatos.pdf"), (None, None))
-        self.assertEqual(infer_document_metadata_from_filename("EXP-123__Anexo_general.pdf"), (None, None))
-        self.assertEqual(_normalize_text("  Ágil   Técnico  "), "agil   tecnico")
 
     def test_extract_document_metadata_from_generic_ubu_normativa(self):
         """
@@ -303,8 +286,6 @@ Página 1
         service.sync_from_folder()
         doc = Documento.query.one()
         self.assertEqual(doc.nombre, pdf_path.name)
-        self.assertIsNone(doc.numero_expediente)
-        self.assertIsNone(doc.tipo_documento)
 
         doc.markdown_content = "# antiguo"
         db.session.commit()
@@ -498,50 +479,44 @@ Página 1
         db.session.commit()
         service.delete_chunks = MagicMock(side_effect=RuntimeError("remote error"))
 
-        pdf_path = service._prepare_document_for_vector_update(doc)
+        service._prepare_document_for_vector_update(doc)
 
-        self.assertEqual(pdf_path, Path(doc.path))
         self.assertEqual(doc.status, "procesado")
         self.assertIsNone(doc.error_message)
         self.assertEqual(Chunk.query.filter_by(document_id=doc.id).count(), 0)
         self.assertEqual(Embedding.query.count(), 0)
 
-    def test_prepare_document_for_vector_update_raises_when_pdf_missing(self):
-        """
-        Comprueba la generación de errores cuando se intenta indexar un documento cuyo PDF ya no existe.
-        """
-        service = self._service()
-        doc = self.create_document(nombre="missing-vector.pdf")
-        Path(doc.path).unlink()
-
-        with self.assertRaises(FileNotFoundError):
-            service._prepare_document_for_vector_update(doc)
-
+    @patch("app.main.code.services.rag.PrototipoRAG.embedding_model", SimpleNamespace(
+        model_id="test-embedding-model", embedding_size=3
+    ))
     def test_index_vector_document_updates_status_and_rejects_empty_chunks(self):
         """
         Verifica la indexación vectorial de documentos y la validación de fragmentos generados.
         """
         service = self._service()
-        doc = self.create_document(nombre="index-vector.pdf", numero_expediente="EXP-1", tipo_documento="tecnico")
-        vector_doc = SimpleNamespace(id="qid-new", content="Texto", metadata={"segment_index": 0, "sha256": "sha-new"})
-        index_pdf = MagicMock(return_value=[vector_doc])
-
-        indexed = service._index_vector_document(doc, index_pdf)
-
-        self.assertEqual(indexed, 1)
+        doc = self.create_document(nombre="index-vector.pdf")
+        doc.markdown_content = "# Reglamento"
+        db.session.commit()
+        vector_doc = SimpleNamespace(
+            id="qid-new", content="Texto", metadata={"segment_index": 0, "sha256": "sha-new"}
+        )
+        with patch("app.main.code.services.rag.PrototipoRAG.index_markdown", return_value=[vector_doc]):
+            self.assertEqual(service._index_vector_document(doc), 1)
         self.assertEqual(doc.chunks, 1)
         self.assertEqual(doc.status, "indexado")
-        index_pdf.assert_called_once_with(
-            Path(doc.path),
-            document_id=doc.id,
-            numero_expediente="EXP-1",
-            tipo_documento="tecnico",
-        )
 
         empty_doc = self.create_document(nombre="empty-vector.pdf")
-        with self.assertRaises(RuntimeError):
-            service._index_vector_document(empty_doc, MagicMock(return_value=[]))
+        with self.assertRaises(ValueError):
+            service._index_vector_document(empty_doc)
+        empty_doc.markdown_content = "# Reglamento"
+        db.session.commit()
+        with patch("app.main.code.services.rag.PrototipoRAG.index_markdown", return_value=[]):
+            with self.assertRaises(RuntimeError):
+                service._index_vector_document(empty_doc)
 
+    @patch("app.main.code.services.rag.PrototipoRAG.embedding_model", SimpleNamespace(
+        model_id="test-embedding-model", embedding_size=3
+    ))
     def test_index_vector_document_uses_markdown_when_available(self):
         """
         Comprueba que la indexación utiliza el contenido Markdown cuando está disponible en lugar del PDF original.
@@ -549,26 +524,20 @@ Página 1
         service = self._service()
         doc = self.create_document(
             nombre="index-md.pdf",
-            numero_expediente="EXP-2",
-            tipo_documento="administrativo",
         )
         doc.markdown_content = "# Hola\n\nContenido"
         db.session.commit()
 
         vector_doc = SimpleNamespace(id="qid-md", content="Texto", metadata={"segment_index": 0, "sha256": doc.hash})
-        index_pdf = MagicMock(return_value=[SimpleNamespace(id="qid-pdf", content="PDF", metadata={"segment_index": 0})])
 
         from app.main.code.services.rag import PrototipoRAG as prototipo_rag
 
         with patch.object(prototipo_rag, "index_markdown", return_value=[vector_doc]) as mock_index_md:
-            indexed = service._index_vector_document(doc, index_pdf)
+            indexed = service._index_vector_document(doc)
 
         self.assertEqual(indexed, 1)
         mock_index_md.assert_called_once()
-        _, kwargs = mock_index_md.call_args
-        self.assertEqual(kwargs["numero_expediente"], "EXP-2")
-        self.assertEqual(kwargs["tipo_documento"], "administrativo")
-        index_pdf.assert_not_called()
+        self.assertEqual(mock_index_md.call_args.kwargs['document_id'], doc.id)
 
     def test_mark_vector_update_failed_rolls_back_and_stores_error(self):
         """
@@ -593,7 +562,11 @@ Página 1
         progress_calls = []
         current_docs = []
 
-        def fake_index(doc, _index_pdf):
+        ok.markdown_content = "# Reglamento"
+        failing.markdown_content = "# Reglamento"
+        db.session.commit()
+
+        def fake_index(doc):
             if doc.id == failing.id:
                 raise RuntimeError("boom")
             doc.status = "indexado"
@@ -607,16 +580,20 @@ Página 1
             )
 
         self.assertEqual(stats, {"total": 2, "indexed": 1, "failed": 1})
-        self.assertEqual(progress_calls, [(0, 2), (1, 2)])
+        self.assertEqual(progress_calls, [(0, 2), (1, 2), (2, 2)])
         self.assertIn(ok.nombre, current_docs)
         self.assertIn(failing.nombre, current_docs)
         self.assertEqual(failing.status, "fallido")
         self.assertEqual(ignored.status, "indexado")
 
-        self.create_document(nombre="cancel-vector.pdf")
+        self.create_document(nombre="cancel-vector.pdf").markdown_content = "# Reglamento"
+        db.session.commit()
         with self.assertRaises(JobCancelledError):
             service.update_vector_db(should_cancel=lambda: True)
 
+    @patch("app.main.code.services.rag.PrototipoRAG.embedding_model", SimpleNamespace(
+        model_id="test-embedding-model", embedding_size=3
+    ))
     def test_update_sql_creates_chunks_and_embedding_metadata(self):
         """
         Verifica la creación de fragmentos documentales y embeddings durante la actualización de la base de datos relacional.
@@ -628,8 +605,6 @@ Página 1
             metadata={
                 "segment_index": 3,
                 "sha256": "sha-vector",
-                "numero_expediente": "EXP-1",
-                "tipo_documento": "administrativo",
             },
         )
 
@@ -638,9 +613,11 @@ Página 1
 
         chunk = doc.chunks_meta[0]
         self.assertEqual(chunk.qdrant_point_id, "qid-vector")
-        self.assertIsNone(chunk.numero_expediente)
         self.assertEqual(Embedding.query.filter_by(chunk_id=chunk.id).count(), 1)
 
+    @patch("app.main.code.services.rag.PrototipoRAG.embedding_model", SimpleNamespace(
+        model_id="test-embedding-model", embedding_size=3
+    ))
     def test_update_sql_skips_invalid_vectors_and_updates_existing_chunk_without_duplicate_embedding(self):
         """
         Comprueba la actualización de fragmentos existentes evitando duplicidades y descartando vectores inválidos.
@@ -659,7 +636,7 @@ Página 1
         valid_update = SimpleNamespace(
             id="new-qid",
             content="Nuevo contenido",
-            metadata={"segment_index": 5, "doc_sha256": "sha-existing", "tipo_documento": "tecnico"},
+            metadata={"segment_index": 5, "doc_sha256": "sha-existing"},
         )
         invalid_segment = SimpleNamespace(id="bad-seg", content="x", metadata={"segment_index": -1, "sha256": "bad"})
         missing_sha = SimpleNamespace(id="bad-sha", content="x", metadata={"segment_index": 6})
@@ -671,27 +648,4 @@ Página 1
         self.assertEqual(Chunk.query.filter_by(document_id=doc.id).count(), 1)
         self.assertEqual(chunk.qdrant_point_id, "new-qid")
         self.assertEqual(chunk.n_chars, len("Nuevo contenido"))
-        self.assertIsNone(chunk.tipo_documento)
         self.assertEqual(Embedding.query.filter_by(chunk_id=chunk.id).count(), 1)
-
-    @patch("app.main.code.controllers.main.routes.qdrant_get_payloads", return_value={"legacy-qid": {"metadata": {"filename": "legacy.pdf"}, "content": "texto"}})
-    def test_build_meta_by_consulta_uses_fragmentos_and_legacy_qdrant(self, mock_qdrant):
-        """
-        Verifica la construcción de metadatos asociados a consultas utilizando tanto la información almacenada como datos recuperados desde Qdrant.
-        """
-        from app.main.code.controllers.main.routes import build_meta_by_consulta
-
-        user = self.create_user()
-        consulta_saved = self.create_consulta(
-            user,
-            fragmentos=[{"ranking": 1, "qdrant_point_id": "saved-qid", "metadata": {"filename": "saved.pdf"}, "chunk": "guardado"}],
-        )
-        consulta_legacy = self.create_consulta(user, pregunta="legacy")
-        chunk = self.create_chunk(qdrant_point_id="legacy-qid")
-        self.link_consulta_chunk(consulta_legacy, chunk)
-
-        meta = build_meta_by_consulta([consulta_saved, consulta_legacy])
-
-        self.assertEqual(meta[consulta_saved.id]["metadata"]["filename"], "saved.pdf")
-        self.assertEqual(meta[consulta_legacy.id]["metadata"]["filename"], "legacy.pdf")
-        mock_qdrant.assert_called_once()

@@ -122,44 +122,6 @@ class PrototipoRAGMoreCoverageUnitTest(unittest.TestCase):
         client.close.assert_called_once()
         self.assertIsNone(tmp_qdrant._client)
 
-    def test_qdrant_exists_by_metadata_scroll_paths(self):
-        """
-        Verifica la detección de documentos almacenados en Qdrant mediante búsquedas basadas en metadatos.
-        """
-        m = self.m
-        tmp_qdrant = m.LazyQdrantClient()
-        tmp_qdrant._client = SimpleNamespace(scroll=MagicMock(return_value=([object()], None)))
-        with patch.object(m, "qdrant", tmp_qdrant), patch.object(
-            m, "build_qdrant_metadata_filter", return_value=object()
-        ), patch.object(m.VectorBaseDocument, "get_collection_name", return_value="c"):
-            self.assertTrue(m.qdrant_exists_by_metadata(filename="a.pdf"))
-
-        tmp_qdrant2 = m.LazyQdrantClient()
-        tmp_qdrant2._client = SimpleNamespace(scroll=MagicMock(return_value=([], None)))
-        with patch.object(m, "qdrant", tmp_qdrant2), patch.object(
-            m, "build_qdrant_metadata_filter", return_value=object()
-        ), patch.object(m.VectorBaseDocument, "get_collection_name", return_value="c"):
-            self.assertFalse(m.qdrant_exists_by_metadata(filename="a.pdf"))
-
-    def test_normalize_tipo_documento_handles_unicodedata_import_error(self):
-        """
-        Comprueba la normalización de tipos documentales cuando la biblioteca encargada del tratamiento Unicode no está disponible.
-        """
-        m = self.m
-        real_import = builtins.__import__
-
-        def guard(name, *args, **kwargs):
-            """
-            Simula un fallo en la importación del módulo unicodedata lanzando una excepción ImportError. Para el resto de módulos delega el proceso de
-            importación al mecanismo estándar de Python.
-            """
-            if name == "unicodedata":
-                raise ImportError("blocked")
-            return real_import(name, *args, **kwargs)
-
-        with patch("builtins.__import__", side_effect=guard):
-            self.assertEqual(m._normalize_tipo_documento("  Técnico  "), "técnico")
-            self.assertEqual(m._normalize_tipo_documento("Administración"), "administrativo")
 
     def test_log_qdrant_query_filter_unserializable_dump(self):
         """
@@ -172,35 +134,9 @@ class PrototipoRAGMoreCoverageUnitTest(unittest.TestCase):
                 raise TypeError("boom")
 
         with patch.object(m.logger, "info") as mock_info:
-            m._log_qdrant_query_filter(BadFilter(), numero_expediente="EXP", tipo_documento="tecnico")
+            m._log_qdrant_query_filter(BadFilter())
         mock_info.assert_called_once()
 
-    def test_filter_points_by_similarity_fallback_when_all_below_threshold(self):
-        """
-        Comprueba el mecanismo de recuperación utilizado cuando todos los resultados recuperados presentan una similitud inferior al umbral establecido.
-        """
-        m = self.m
+    def test_filter_points_by_similarity_rejects_all_below_threshold(self):
         points = [SimpleNamespace(score=0.1), SimpleNamespace(score=0.2)]
-        with patch.object(m.logger, "info") as mock_info:
-            out = m._filter_points_by_similarity(points, min_similarity=0.9, k=1)
-        self.assertEqual(out, points)
-        mock_info.assert_called_once()
-
-    def test_qdrant_query_points_with_tipo_fallback(self):
-        """
-        Verifica la estrategia de recuperación alternativa que elimina el filtro de tipo documental cuando una búsqueda inicial no devuelve resultados relevantes.
-        """
-        m = self.m
-        first = SimpleNamespace(points=[])
-        second = SimpleNamespace(points=[SimpleNamespace(id="1", score=0.5, payload={"content": "c", "metadata": {}})])
-        tmp_qdrant = m.LazyQdrantClient()
-        tmp_qdrant._client = SimpleNamespace(query_points=MagicMock(side_effect=[first, second]))
-        with patch.object(m, "qdrant", tmp_qdrant), patch.object(m.VectorBaseDocument, "_ensure_collection"):
-            out = m._qdrant_query_points_with_optional_tipo_fallback(
-                query_vector=[0.0],
-                k=3,
-                query_filter=object(),
-                numero_expediente="EXP",
-                tipo_documento="tecnico",
-            )
-        self.assertEqual(len(out), 1)
+        self.assertEqual(self.m._filter_points_by_similarity(points, min_similarity=0.9, k=1), [])
