@@ -52,7 +52,6 @@ services:
     environment:
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
-      RAG_LLM_MODELS: ${RAG_LLM_MODELS:-llama3.1:8b-instruct-q4_K_M,gemma3:4b,qwen3:4b-instruct}
       OCR_MODEL_NAME: ${OCR_MODEL_NAME:-blaifa/Nanonets-OCR-s}
     restart: unless-stopped
     healthcheck:
@@ -123,7 +122,6 @@ services:
       - RAG_MODEL_DEVICE=${RAG_MODEL_DEVICE:-cpu}
       - RAG_MAX_WORKERS=${RAG_MAX_WORKERS:-4}
       - RAG_LLM_MODEL=${RAG_LLM_MODEL:-llama3.1:8b-instruct-q4_K_M}
-      - RAG_LLM_MODELS=${RAG_LLM_MODELS:-llama3.1:8b-instruct-q4_K_M,gemma3:4b,qwen3:4b-instruct}
       - OCR_MODEL_NAME=${OCR_MODEL_NAME:-blaifa/Nanonets-OCR-s}
       - OLLAMA_PULL_TIMEOUT_SECONDS=${OLLAMA_PULL_TIMEOUT_SECONDS:-1800}
       - OLLAMA_PULL_IDLE_TIMEOUT_SECONDS=${OLLAMA_PULL_IDLE_TIMEOUT_SECONDS:-300}
@@ -178,7 +176,6 @@ services:
       OLLAMA_BASE_URL: ${OLLAMA_SERVICE_HOST}:${OLLAMA_INTERNAL_PORT}
       QDRANT_URL: ${QDRANT_SERVICE_HOST}:${QDRANT_INTERNAL_PORT}
       RAG_LLM_MODEL: ${RAG_LLM_MODEL:-llama3.1:8b-instruct-q4_K_M}
-      RAG_LLM_MODELS: ${RAG_LLM_MODELS:-llama3.1:8b-instruct-q4_K_M,gemma3:4b,qwen3:4b-instruct}
       OCR_MODEL_NAME: ${OCR_MODEL_NAME:-blaifa/Nanonets-OCR-s}
       OLLAMA_PULL_TIMEOUT_SECONDS: ${OLLAMA_PULL_TIMEOUT_SECONDS:-1800}
       OLLAMA_PULL_IDLE_TIMEOUT_SECONDS: ${OLLAMA_PULL_IDLE_TIMEOUT_SECONDS:-300}

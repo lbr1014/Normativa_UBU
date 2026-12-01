@@ -69,14 +69,8 @@ ollama_base_url = service_url_from_env(
     os.environ.get("OLLAMA_BASE_URL_SCHEME", "http"),
 )
 
-rag_models = [
-    item.strip()
-    for item in os.environ.get("RAG_LLM_MODELS", "").split(",")
-    if item.strip()
-]
 default_model = os.environ.get("RAG_LLM_MODEL", "").strip()
-if default_model and default_model not in rag_models:
-    rag_models.insert(0, default_model)
+rag_models = [default_model] if default_model else []
 
 ocr_model = os.environ.get("OCR_MODEL_NAME", "").strip()
 ocr_base_url = service_url_from_env(

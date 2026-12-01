@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM mcr.microsoft.com/playwright/python:v1.57.0-jammy
+FROM python:3.10-slim-bookworm
 
 # Evita pyc y habilita logs directos
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -14,16 +14,13 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential gcc \
     libpq-dev \
-    python3-dev \
     poppler-utils \
     curl \
  && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /app/instance/uploads/profiles \
  && useradd --create-home --shell /usr/sbin/nologin appuser
 
 # Copiamos primero requirements para aprovechar cache
 COPY docker/requirements_docker.txt /app/requirements_docker.txt
-COPY app/main/code/services/evaluation/requirements.txt /app/main/code/services/evaluation/requirements.txt
 RUN pip install --upgrade pip \
  && pip install -r requirements_docker.txt 
 
@@ -38,7 +35,6 @@ RUN --mount=type=bind,source=app/main,target=/tmp/build/app/main \
  && mkdir -p /data /home/appuser/.cache/huggingface \
  && chown -R appuser:appuser /app /data /home/appuser/.cache
 
-RUN chmod -R 777 /app/instance/uploads
 
 # Puerto Flask/Gunicorn
 EXPOSE 5000
