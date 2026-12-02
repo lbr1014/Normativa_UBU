@@ -329,16 +329,21 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function pollMarkdownJob(jobId) {
     const statusUrl = `/admin/documents/markdown/status/${jobId}`;
+    const job = activeJob;
 
-    while (true) {
+    while (activeJob === job) {
       try {
         const data = await fetchJson(statusUrl);
+        if (activeJob !== job) return;
         const status = data.status;
         const hasProgress = data.progress !== null && data.progress !== undefined;
         const progress = hasProgress ? Number(data.progress) : 0;
-        const message = data.message || tr("markdown.converting_doc", { name: progress + "%" });
+        const message = data.cancel_requested
+          ? tr("markdown.cancelling")
+          : data.message || tr("markdown.converting_doc", { name: progress + "%" });
 
         if (status === "running" || status === "queued") {
+          if (data.cancel_requested && cancelButton) cancelButton.disabled = true;
           if (hasProgress) setUIProgress(progress, message);
           else setUIIndeterminate(message);
           await new Promise((resolve) => window.setTimeout(resolve, 1000));
@@ -363,7 +368,7 @@ document.addEventListener("DOMContentLoaded", () => {
         setUIFailed(tr("markdown.unknown_state"));
         return;
       } catch (error) {
-        setUIFailed(tr("markdown.status_error"));
+        if (activeJob === job) setUIFailed(tr("markdown.status_error"));
         return;
       }
     }
@@ -485,24 +490,31 @@ document.addEventListener("DOMContentLoaded", () => {
   async function cancelActiveJob() {
     if (!activeJob || !cancelButton) return;
 
+    const job = activeJob;
     cancelButton.disabled = true;
     try {
-      if (activeJob.type === "vector") {
-        await fetchJson(`/admin/vector-db/cancel/${activeJob.jobId}`, {
+      if (job.type === "vector") {
+        await fetchJson(`/admin/vector-db/cancel/${job.jobId}`, {
           method: "POST",
           headers: csrfHeaders(vectorForm),
           body: csrfFormData(vectorForm),
         });
-        setUIProgress(bar ? parseInt(bar.style.width || "0", 10) || 0 : 0, tr("vector.cancelling"));
-      } else if (activeJob.type === "markdown") {
-        await fetchJson(`/admin/documents/markdown/cancel/${activeJob.jobId}`, {
+        if (activeJob === job) setUIProgress(bar ? parseInt(bar.style.width || "0", 10) || 0 : 0, tr("vector.cancelling"));
+      } else if (job.type === "markdown") {
+        const data = await fetchJson(`/admin/documents/markdown/cancel/${job.jobId}`, {
           method: "POST",
           headers: csrfHeaders(markdownForm),
           body: csrfFormData(markdownForm),
         });
-        setUIProgress(bar ? parseInt(bar.style.width || "0", 10) || 0 : 0, tr("markdown.cancelling"));
+        if (activeJob !== job) return;
+        if (data.status === "cancelled") {
+          setUICancelled(tr("markdown.cancelled"));
+        } else if (data.status === "running" || data.status === "queued") {
+          setUIProgress(bar ? parseInt(bar.style.width || "0", 10) || 0 : 0, tr("markdown.cancelling"));
+        }
       }
     } catch (error) {
+      if (activeJob !== job) return;
       cancelButton.disabled = false;
       setUIFailed(error?.message || tr("process.cancel_error"));
     }

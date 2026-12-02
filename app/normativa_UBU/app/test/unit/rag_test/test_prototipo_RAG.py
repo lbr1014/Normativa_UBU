@@ -10,6 +10,7 @@ ciclo completo de indexación, recuperación y generación de respuestas del sis
 
 import asyncio
 import hashlib
+import json
 import os
 import tempfile
 import types
@@ -1640,7 +1641,7 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
     def test_chat_answer_rejects_unknown_citation_and_unsupported_draft(self):
         for replies in [
             ['{"respuesta":"La nota minima es 7 [4]."}'],
-            ['{"respuesta":"La nota minima es 9 [1]."}', '{"responde":false}'],
+            ['{"respuesta":"La nota minima es 9 [1]."}', '{"responde":false}', '{"respuesta":""}'],
         ]:
             with self.subTest(replies=replies), patch.object(
                 self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock,
@@ -1712,6 +1713,40 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         self.assertEqual(answer, "El Consejo de Gobierno resuelve [1].")
         self.assertEqual(cited, {1})
         self.assertNotIn("La comision concede", generate.await_args.args[0])
+
+    def test_chat_answer_rewrites_a_list_of_sources_into_a_supported_answer(self):
+        evidence = {1: {"titulo": "Normativa UBU", "citas": ["El plazo es de diez días."]}}
+        with patch.object(self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock) as generate:
+            generate.side_effect = [
+                json.dumps({"respuesta": "### Fuentes [1]\n- **Normativa UBU** [1]\n[1]"}),
+                json.dumps({"respuesta": "El plazo es de diez días [1]."}),
+                '{"responde":true}',
+            ]
+            result = asyncio.run(self.m._compose_chat_answer("¿Cuál es el plazo?", evidence, model="test"))
+        self.assertEqual(result, ("El plazo es de diez días [1].", {1}))
+        self.assertIn("Redacta de nuevo", generate.await_args_list[1].args[0])
+
+    def test_chat_answer_recovers_the_relevant_sentence_after_verification_rejects_the_draft(self):
+        evidence = {
+            1: {"citas": ["El Consejo resuelve al finalizar el curso."]},
+            2: {"citas": ["El premio se acredita mediante certificado."]},
+        }
+        with patch.object(self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock) as generate:
+            generate.side_effect = [
+                json.dumps({"respuesta": "El Consejo resuelve al finalizar el curso [1]. El premio se acredita mediante certificado [2]."}),
+                '{"responde":false}',
+                '{"responde":true}',
+            ]
+            result = asyncio.run(self.m._compose_chat_answer("¿Quién resuelve y cuándo?", evidence, model="test"))
+        self.assertEqual(result, ("El Consejo resuelve al finalizar el curso [1].", {1}))
+        self.assertNotIn("certificado", generate.await_args.args[0])
+
+    def test_chat_answer_abstains_when_the_only_output_is_citations(self):
+        evidence = {1: {"titulo": "Normativa UBU", "citas": ["El plazo es de diez días."]}}
+        with patch.object(self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock) as generate:
+            generate.side_effect = ['{"respuesta":"[1]"}', '{"respuesta":""}']
+            result = asyncio.run(self.m._compose_chat_answer("¿Dónde se presenta?", evidence, model="test"))
+        self.assertEqual(result, (self.m.RAG_INSUFFICIENT_EVIDENCE, set()))
 
     def test_short_followup_finds_definition_with_conversation_topic(self):
         points = [

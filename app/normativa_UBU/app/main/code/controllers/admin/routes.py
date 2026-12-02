@@ -909,7 +909,7 @@ def _document_filter_options() -> list[str]:
     ]
 
 
-def convert_pdf_to_markdown(pdf_path: Path, on_page_start=None) -> str:
+def convert_pdf_to_markdown(pdf_path: Path, on_page_start=None, *, check_cancelled=None) -> str:
     """
     Convierte un PDF a Markdown mediante el procesador configurado.
 
@@ -922,7 +922,8 @@ def convert_pdf_to_markdown(pdf_path: Path, on_page_start=None) -> str:
     """
     from app.main.code.services.markdown.Conversion_markdown import process_pdf
 
-    return process_pdf(pdf_path, on_page_start=on_page_start)
+    options = {"check_cancelled": check_cancelled} if check_cancelled is not None else {}
+    return process_pdf(pdf_path, on_page_start=on_page_start, **options)
 
 
 @admin_bp.post("/documents/upload")
@@ -1082,12 +1083,12 @@ def cancel_markdown_conversion(job_id: int) -> ResponseReturnValue:
         return jsonify({"status": job.status, "message": t(JOBS_ALREADY_FINISHED)}), 200
 
     job.cancel_requested = True
-    _set_job_message(job, t("markdown.cancelling"))
     if job.status == "queued":
         cancel_tracked(job_type="markdown", tracked_job_id=job.id)
-        job.status = "cancelled"
-        job.finished_at = _now_madrid()
-    db.session.commit()
+        _cancel_markdown_job(job, get_locale())
+    else:
+        _set_job_message(job, t("markdown.cancelling"))
+        db.session.commit()
 
     return jsonify({"status": job.status, "message": localize_runtime_message(job.message)}), 202
 
@@ -1393,7 +1394,9 @@ def markdown_async(app, job_id: int, user_email: str, docs_url: str, lang: str =
                     raise RuntimeError("El documento ya no existe.")
                 on_current_doc(doc.nombre)
                 page_callback = service._build_markdown_page_callback(on_page_start, 1, 1)
-                service.convert_document_to_markdown(doc, on_page_start=page_callback, force=True)
+                service.convert_document_to_markdown(
+                    doc, on_page_start=page_callback, force=True, should_cancel=should_cancel,
+                )
                 stats = {"converted": 1, "failed": 0, "skipped": 0, "total": 1}
 
             db.session.refresh(job)

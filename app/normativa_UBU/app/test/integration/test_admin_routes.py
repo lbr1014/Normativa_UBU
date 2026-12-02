@@ -9,8 +9,12 @@ Además, se validan distintos escenarios de error y control de acceso para garan
 de la interfaz administrativa.
 """
 
+import asyncio
 import os
 from io import BytesIO
+from pathlib import Path
+from threading import Event
+from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -18,6 +22,7 @@ from app.main.code.extensions import db
 from app.main.code.model.markdown_conversion_state import MarkdownConversionState
 from app.main.code.model.user import User
 from app.main.code.model.vector_update_state import VectorUpdateState
+from app.main.code.services.markdown import Conversion_markdown as conversion
 from app.test.support import BaseAppTestCase
 
 ADMIN_FORM_PASSWORD_FIELD = "pass" + "word"
@@ -318,6 +323,45 @@ class AdminRoutesIntegrationTest(BaseAppTestCase):
         db.session.refresh(job)
         self.assertTrue(job.cancel_requested)
         self.assertEqual(job.status, "cancelled")
+
+    def test_admin_can_cancel_while_single_page_ocr_is_waiting(self):
+        doc = self.create_document(nombre="escaneado.pdf")
+        doc_id = doc.id
+        image = Path(doc.path).with_suffix(".png")
+        image.touch()
+        started = Event()
+        interrupted = Event()
+
+        async def stalled_ocr(*args, **kwargs):
+            started.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                interrupted.set()
+
+        with (
+            patch.object(conversion, "get_pdf_page_count", return_value=1),
+            patch.object(conversion, "extract_native_page_text", return_value=""),
+            patch.object(conversion, "pdf_page_to_image", return_value=image),
+            patch.object(conversion, "ocr_page_with_nanonets_async", side_effect=stalled_ocr),
+        ):
+            start = self.client.post("/admin/documents/markdown/convert")
+            job_id = start.get_json()["job_id"]
+            self.assertTrue(started.wait(5))
+            cancel = self.client.post(f"/admin/documents/markdown/cancel/{job_id}")
+            self.assertEqual(cancel.status_code, 202)
+            status_url = f"/admin/documents/markdown/status/{job_id}"
+            deadline = monotonic() + 4
+            while monotonic() < deadline:
+                result = self.client.get(status_url).get_json()
+                if result["status"] in {"cancelled", "failed", "done"}:
+                    break
+                sleep(0.05)
+
+        self.assertEqual(result["status"], "cancelled")
+        self.assertTrue(interrupted.is_set())
+        self.assertFalse(image.exists())
+        self.assertIsNone(db.session.get(type(doc), doc_id).markdown_content)
 
     def test_admin_markdown_cancel_finished_and_status_missing(self):
         """

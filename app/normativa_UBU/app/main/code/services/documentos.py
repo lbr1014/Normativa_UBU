@@ -690,7 +690,9 @@ class DocumentosService:
         doc.delete_vector_relations()
 
 
-    def convert_document_to_markdown(self, doc: Documento, on_page_start=None, *, force: bool = False) -> bool:
+    def convert_document_to_markdown(
+        self, doc: Documento, on_page_start=None, *, force: bool = False, should_cancel=None,
+    ) -> bool:
         """
         Convierte un documento individual a Markdown si es necesario.
 
@@ -720,8 +722,15 @@ class DocumentosService:
 
             raise FileNotFoundError(f"PDF no existe en contenedor: {pdf_path}")
 
+        def check_cancelled() -> None:
+            if should_cancel is not None and should_cancel():
+                raise JobCancelledError("Conversión a Markdown cancelada por el usuario.")
+
+        check_cancelled()
         source_hash = doc.hash
-        markdown_content = self.markdown_converter(pdf_path, on_page_start=on_page_start)
+        options = {"check_cancelled": check_cancelled} if should_cancel is not None else {}
+        markdown_content = self.markdown_converter(pdf_path, on_page_start=on_page_start, **options)
+        check_cancelled()
 
         if not markdown_content or not markdown_content.strip():
             raise RuntimeError(f"No se pudo guardar el Markdown generado para {doc.nombre}.")
@@ -732,6 +741,7 @@ class DocumentosService:
         if doc.hash != source_hash:
             raise RuntimeError("El PDF cambió durante la conversión. Vuelve a convertir el documento.")
 
+        check_cancelled()
         doc.mark_markdown_available(markdown_content)
         db.session.commit()
         return True
@@ -795,6 +805,7 @@ class DocumentosService:
         total_docs: int,
         on_current_doc=None,
         on_page_start=None,
+        should_cancel=None,
     ) -> str:
         """
         Procesa un documento pendiente dentro del lote Markdown.
@@ -815,7 +826,9 @@ class DocumentosService:
         page_callback = self._build_markdown_page_callback(on_page_start, doc_index, total_docs)
 
         try:
-            converted = self.convert_document_to_markdown(doc, on_page_start=page_callback)
+            converted = self.convert_document_to_markdown(
+                doc, on_page_start=page_callback, should_cancel=should_cancel,
+            )
             return "converted" if converted else "skipped"
         except JobCancelledError:
             raise
@@ -932,12 +945,13 @@ class DocumentosService:
                 total_docs,
                 on_current_doc=on_current_doc,
                 on_page_start=on_page_start,
+                should_cancel=should_cancel,
             )
 
         converted = 0
         failed = 0
         pending_docs, skipped = self._collect_pending_markdown_docs()
-        pending_docs = self._sort_docs_by_page_count(pending_docs)
+        pending_docs = self._sort_docs_by_page_count(pending_docs, should_cancel=should_cancel)
         total = len(pending_docs)
         if on_progress:
             on_progress(0, total)
@@ -991,7 +1005,7 @@ class DocumentosService:
             PDFSyntaxError,
         )
 
-    def _sort_docs_by_page_count(self, docs: list[Documento]) -> list[Documento]:
+    def _sort_docs_by_page_count(self, docs: list[Documento], *, should_cancel=None) -> list[Documento]:
         """
         Ordena los documentos por cantidad de páginas.
 
@@ -1010,6 +1024,8 @@ class DocumentosService:
         errors = self._page_count_exceptions()
         docs_with_pages: list[tuple[int, Documento]] = []
         for doc in docs:
+            if should_cancel is not None and should_cancel():
+                raise JobCancelledError("Conversión a Markdown cancelada por el usuario.")
             pdf_path = Path(doc.path)
             try:
                 pages = int(get_pdf_page_count(pdf_path))
