@@ -137,6 +137,7 @@ services:
       - OLLAMA_PULL_IDLE_TIMEOUT_SECONDS=${OLLAMA_PULL_IDLE_TIMEOUT_SECONDS:-300}
       - OLLAMA_PULL_LOG_INTERVAL_SECONDS=${OLLAMA_PULL_LOG_INTERVAL_SECONDS:-20}
       - DOCS_DIR=${DOCS_DIR}
+      - MAX_CONTENT_LENGTH=${MAX_CONTENT_LENGTH:-536870912}
       - HF_HOME=/home/appuser/.cache/huggingface
       - GUNICORN_CMD_ARGS=--access-logfile - --error-logfile - --capture-output --log-level debug
       - OLLAMA_NUM_GPU=${OLLAMA_NUM_GPU}
@@ -154,6 +155,8 @@ services:
     container_name: flask_nginx
     env_file:
       - .env
+    environment:
+      MAX_CONTENT_LENGTH: "${MAX_CONTENT_LENGTH:-536870912}"
     depends_on:
       - web
     ports:
@@ -163,7 +166,7 @@ services:
       - ./docker/nginx/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
       - ./docker/nginx/certs:/etc/nginx/certs:ro
     command: >
-      sh -c "envsubst '$$NGINX_HTTP_INTERNAL_PORT $$WEB_INTERNAL_PORT' < /etc/nginx/templates/nginx.conf.template > /etc/nginx/nginx.conf
+      sh -c "envsubst '$$NGINX_HTTP_INTERNAL_PORT $$WEB_INTERNAL_PORT $$MAX_CONTENT_LENGTH' < /etc/nginx/templates/nginx.conf.template > /etc/nginx/nginx.conf
       && nginx -g 'daemon off;'"
     restart: unless-stopped
 

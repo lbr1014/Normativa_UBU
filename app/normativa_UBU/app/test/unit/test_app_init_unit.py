@@ -171,7 +171,7 @@ class CreateAppUnitTest(BaseAppTestCase):
         ):
             created_app = app_factory.create_app()
 
-        self.assertEqual(created_app.config["MAX_CONTENT_LENGTH"], 250 * 1024 * 1024)
+        self.assertEqual(created_app.config["MAX_CONTENT_LENGTH"], 512 * 1024 * 1024)
 
     def test_create_app_data_dir_falls_back_to_project_data_when_not_docker(self):
         """

@@ -180,6 +180,7 @@ TRANSLATIONS_ES = {
     "documents.upload.done_with_failures": "Carga completada. {count} documentos cargados y {failed} con error.",
     "documents.upload.failed": "La carga de documentos ha fallado.",
     "documents.upload.start_error": "No se pudo iniciar la carga de documentos.",
+    "documents.upload.too_large": "La carga supera el tamaño máximo permitido. Divide los PDF en tandas más pequeñas.",
     "documents.delete.starting": "Iniciando borrado de documentos...",
     "documents.delete.running": "Borrando documentos... {progress}%",
     "documents.delete.processing": "Borrando {name}...",

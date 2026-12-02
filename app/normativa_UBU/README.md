@@ -16,6 +16,8 @@ La web se abre en `http://localhost:8080` con los puertos de la configuración l
 
 ## Indexación de la normativa
 
+Cada solicitud de subida admite hasta 512 MiB de forma predeterminada, incluidos los PDF y el formulario. Para ajustar el límite de Nginx y Flask, configura `MAX_CONTENT_LENGTH` en bytes en `.env` y recrea ambos servicios con `docker compose up -d --build web nginx`.
+
 En **Administrar documentos**, sube los PDF, usa **Convertir pendientes a Markdown** para conservar la estructura y ejecuta **Actualizar base vectorial**. Para repetir la conversión de un archivo ya procesado, usa **Regenerar Markdown** en su fila y vuelve a actualizar la base vectorial.
 
 La búsqueda usa **ALIA MrBERT** para consultas y fragmentos en español. El primer uso descarga el modelo si aún no está en caché. Si se configura otro modelo de embeddings, hay que actualizar el índice. Qdrant usa colecciones separadas por modelo.

@@ -113,7 +113,7 @@ def _configure_max_content_length(app: Flask) -> None:
         app (Flask): La aplicación Flask a configurar.
     """
     max_len_raw = os.environ.get("MAX_CONTENT_LENGTH")
-    default_len = 250 * 1024 * 1024
+    default_len = 512 * 1024 * 1024
     if max_len_raw is None:
         max_len = default_len
     else:

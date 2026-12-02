@@ -4,7 +4,7 @@ http {
   server {
     listen ${NGINX_HTTP_INTERNAL_PORT};
 
-    client_max_body_size 50m;
+    client_max_body_size ${MAX_CONTENT_LENGTH};
 
     location / {
       proxy_pass http://web:${WEB_INTERNAL_PORT};

@@ -252,7 +252,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (!response.ok) {
-      throw new Error(data.error || `HTTP ${response.status}`);
+      throw Object.assign(new Error(data.error || `HTTP ${response.status}`), { status: response.status });
     }
 
     return data;
@@ -459,7 +459,7 @@ document.addEventListener("DOMContentLoaded", () => {
       setUIProgress(0, tr("documents.upload.starting"));
       pollDocumentJob(data.job_id);
     } catch (error) {
-      setUIFailedWithoutToast(tr("documents.upload.start_error"));
+      setUIFailedWithoutToast(tr(error.status === 413 ? "documents.upload.too_large" : "documents.upload.start_error"));
     }
   }
 
