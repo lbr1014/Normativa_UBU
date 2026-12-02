@@ -88,6 +88,14 @@ services:
       timeout: 5s
       retries: 30
 
+  hf_cache_init:
+    image: python:3.10-slim-bookworm
+    user: "0:0"
+    command: ["sh", "-ec", "mkdir -p /hf-cache/hub && chown -R 1000:1000 /hf-cache && chmod -R u+rwX /hf-cache"]
+    volumes:
+      - hf_cache:/hf-cache
+    restart: "no"
+
   web:
     build:
       context: .
@@ -107,6 +115,8 @@ services:
     expose:
       - "${WEB_INTERNAL_PORT}"
     depends_on:
+      hf_cache_init:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       ollama:

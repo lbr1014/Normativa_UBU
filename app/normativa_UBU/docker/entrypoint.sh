@@ -1,6 +1,15 @@
 #!/bin/sh
 set -e
 
+if [ -n "${HF_HOME:-}" ]; then
+  hf_hub_cache="${HF_HUB_CACHE:-$HF_HOME/hub}"
+  if ! mkdir -p "$hf_hub_cache" || ! cache_probe="$(mktemp "$hf_hub_cache/.writable.XXXXXX")"; then
+    echo "La caché de Hugging Face no permite escritura a $(id -u): $hf_hub_cache" >&2
+    exit 1
+  fi
+  rm -f "$cache_probe"
+fi
+
 echo "Waiting for Postgres..."
 if [ -z "${DATABASE_URL:-}" ]; then
   export DATABASE_URL="postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}"

@@ -20,6 +20,8 @@ En **Administrar documentos**, sube los PDF, usa **Convertir pendientes a Markdo
 
 La búsqueda usa **ALIA MrBERT** para consultas y fragmentos en español. El primer uso descarga el modelo si aún no está en caché. Si se configura otro modelo de embeddings, hay que actualizar el índice. Qdrant usa colecciones separadas por modelo.
 
+Docker Compose prepara el volumen persistente de Hugging Face antes de iniciar la web. Si un despliegue existente ha fallado al descargar el modelo por permisos, actualiza el código del servidor y ejecuta `docker compose up -d --build web` desde esta carpeta. Después puedes volver a ejecutar **Actualizar base vectorial**.
+
 ## Pruebas
 
 Desde esta carpeta, con las dependencias instaladas, ejecuta las pruebas unitarias y de integración:

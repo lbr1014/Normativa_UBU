@@ -17,7 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     poppler-utils \
     curl \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --create-home --shell /usr/sbin/nologin appuser
+ && groupadd --gid 1000 appuser \
+ && useradd --uid 1000 --gid appuser --create-home --shell /usr/sbin/nologin appuser
 
 # Copiamos primero requirements para aprovechar cache
 COPY docker/requirements_docker.txt /app/requirements_docker.txt
