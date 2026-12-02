@@ -1209,7 +1209,24 @@ def apply_pdf_outline_headings(
     return updated
 
 
-async def process_pdf_async(pdf_path: Path, on_page_start=None, model_name: str | None = None) -> str:
+async def _await_page_batch(pages, check_cancelled):
+    batch = asyncio.gather(*pages, return_exceptions=True)
+    try:
+        if check_cancelled is not None:
+            while not batch.done():
+                check_cancelled()
+                await asyncio.wait({batch}, timeout=0.5)
+            check_cancelled()
+        return await batch
+    finally:
+        if not batch.done():
+            batch.cancel()
+            await asyncio.gather(batch, return_exceptions=True)
+
+
+async def process_pdf_async(
+    pdf_path: Path, on_page_start=None, model_name: str | None = None, *, check_cancelled=None,
+) -> str:
     """
     Procesa un PDF de forma asíncrona convirtiéndolo a Markdown mediante OCR.
 
@@ -1230,6 +1247,8 @@ async def process_pdf_async(pdf_path: Path, on_page_start=None, model_name: str 
         OLLAMA_BASE_URL,
     )
 
+    if check_cancelled is not None:
+        check_cancelled()
     total_pages = get_pdf_page_count(pdf_path)
     page_blocks: list[list[MarkdownBlock] | None] = [None for _ in range(total_pages)]
     tmp_dir = Path(tempfile.mkdtemp(prefix="nanonets_ocr_"))
@@ -1274,7 +1293,15 @@ async def process_pdf_async(pdf_path: Path, on_page_start=None, model_name: str 
                 # Renderizar a imagen solo cuando el texto embebido no es suficiente.
                 t0 = time.perf_counter()
                 async with render_semaphore:
-                    img_path = await asyncio.to_thread(pdf_page_to_image, pdf_path, page_number, tmp_dir)
+                    render = asyncio.create_task(
+                        asyncio.to_thread(pdf_page_to_image, pdf_path, page_number, tmp_dir),
+                    )
+                    try:
+                        img_path = await asyncio.shield(render)
+                    except asyncio.CancelledError:
+                        # The renderer owns files in tmp_dir until its subprocess exits.
+                        await asyncio.gather(render, return_exceptions=True)
+                        raise
                 timings["render_s"].append(time.perf_counter() - t0)
 
                 try:
@@ -1304,9 +1331,9 @@ async def process_pdf_async(pdf_path: Path, on_page_start=None, model_name: str 
 
             batch_size = max(1, OCR_RENDER_CONCURRENCY, OCR_CONCURRENCY)
             for first in range(1, total_pages + 1, batch_size):
-                results = await asyncio.gather(
-                    *(process_page(i) for i in range(first, min(first + batch_size, total_pages + 1))),
-                    return_exceptions=True,
+                results = await _await_page_batch(
+                    (process_page(i) for i in range(first, min(first + batch_size, total_pages + 1))),
+                    check_cancelled,
                 )
                 for result in results:
                     if isinstance(result, BaseException):
@@ -1328,10 +1355,12 @@ async def process_pdf_async(pdf_path: Path, on_page_start=None, model_name: str 
     timings["cleanup_s"].append(time.perf_counter() - t_cleanup)
     _log_timing_summary(pdf_path, total_pages, timings)
 
+    if check_cancelled is not None:
+        check_cancelled()
     return full_md
 
 
-def process_pdf(pdf_path: Path, on_page_start=None, model_name: str | None = None) -> str:
+def process_pdf(pdf_path: Path, on_page_start=None, model_name: str | None = None, *, check_cancelled=None) -> str:
     """
     Procesa un PDF convirtiéndolo a Markdown mediante OCR.
 
@@ -1343,7 +1372,9 @@ def process_pdf(pdf_path: Path, on_page_start=None, model_name: str | None = Non
     Returns:
         str: Contenido completo del PDF convertido a Markdown.
     """
-    return asyncio.run(process_pdf_async(pdf_path, on_page_start=on_page_start, model_name=model_name))
+    return asyncio.run(process_pdf_async(
+        pdf_path, on_page_start=on_page_start, model_name=model_name, check_cancelled=check_cancelled,
+    ))
 
 
 def save_markdown_to_file(
