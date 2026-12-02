@@ -96,6 +96,27 @@ services:
       - hf_cache:/hf-cache
     restart: "no"
 
+  documents_init:
+    image: python:3.10-slim-bookworm
+    user: "0:0"
+    environment:
+      DOCS_DIR: "${DOCS_DIR:-/data/documentos}"
+    command:
+      - sh
+      - -ec
+      - |
+        case "$$DOCS_DIR" in /*) docs="$$DOCS_DIR" ;; *) docs="/data/$$DOCS_DIR" ;; esac
+        docs="$$(realpath -m -- "$$docs")"
+        case "$$docs" in /data|/data/*) ;; *) exit 0 ;; esac
+        pending="$$docs/.pending_uploads"
+        test "$$(realpath -m -- "$$pending")" = "$$pending"
+        mkdir -p -- "$$pending"
+        chown 1000:1000 -- "$$docs" "$$pending"
+        chmod u+rwx -- "$$docs" "$$pending"
+    volumes:
+      - ./data:/data
+    restart: "no"
+
   web:
     build:
       context: .
@@ -116,6 +137,8 @@ services:
       - "${WEB_INTERNAL_PORT}"
     depends_on:
       hf_cache_init:
+        condition: service_completed_successfully
+      documents_init:
         condition: service_completed_successfully
       db:
         condition: service_healthy

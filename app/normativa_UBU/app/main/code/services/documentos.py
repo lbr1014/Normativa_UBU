@@ -381,7 +381,7 @@ class DocumentosService:
 
         # Intentar validar la firma sin consumir el stream.
         # En algunos flujos el puntero no está al inicio cuando llegamos aquí.
-        if hasattr(stream, "seekable") and stream.seekable():
+        if getattr(stream, "seekable", lambda: hasattr(stream, "seek"))():
             try:
                 position = stream.tell()
             except (OSError, ValueError, AttributeError) as exc:

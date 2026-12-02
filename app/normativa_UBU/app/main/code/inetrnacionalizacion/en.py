@@ -174,6 +174,7 @@ TRANSLATIONS_EN={
     "documents.upload.done_with_failures": "Upload completed. {count} documents uploaded and {failed} failed.",
     "documents.upload.failed": "Document upload failed.",
     "documents.upload.start_error": "Document upload could not be started.",
+    "documents.upload.storage_error": "The server could not save the upload. Check the document directory permissions and available space.",
     "documents.upload.too_large": "The upload exceeds the size limit. Split the PDFs into smaller batches.",
     "documents.delete.starting": "Starting document deletion...",
     "documents.delete.running": "Deleting documents... {progress}%",

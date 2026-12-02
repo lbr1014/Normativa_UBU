@@ -162,6 +162,19 @@ class AdminRoutesIntegrationTest(BaseAppTestCase):
         fake_service.save_uploads.assert_not_called()
         mock_submit.assert_called_once()
 
+    def test_admin_upload_reports_staging_permissions_as_storage_error(self):
+        with patch("werkzeug.datastructures.FileStorage.save", side_effect=PermissionError("read only")), patch(
+            "app.main.code.controllers.admin.routes.submit_tracked"
+        ) as submit:
+            response = self.client.post(
+                "/admin/documents/upload",
+                data={"files": (BytesIO(b"%PDF-1.4"), "documento.pdf")},
+                headers={"Accept": "application/json"},
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("permisos", response.get_json()["error"])
+        submit.assert_not_called()
+
     def test_admin_upload_documents_redirects_on_invalid_form_or_no_valid_pdf(self):
         """
         Comprueba el comportamiento de la subida de documentos cuando el formulario es inválido o no contiene archivos PDF válidos.

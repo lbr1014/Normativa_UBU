@@ -676,10 +676,17 @@ def _stage_upload_files(files: list) -> list[dict[str, str]]:
             continue
         staged_path = staging_dir / f"{uuid.uuid4().hex}_{safe_name}"
         try:
-            if getattr(file_storage.stream, "seekable", lambda: False)():
+            if getattr(file_storage.stream, "seekable", lambda: hasattr(file_storage.stream, "seek"))():
                 file_storage.stream.seek(0)
             file_storage.save(staged_path)
-        except (OSError, ValueError):
+        except OSError:
+            for path in [staged_path, *(Path(item["path"]) for item in staged_files)]:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    current_app.logger.warning("No se pudo limpiar la subida temporal %s", path.name)
+            raise
+        except ValueError:
             staged_path.unlink(missing_ok=True)
             current_app.logger.exception("No se pudo preparar la subida de %s", safe_name)
             continue
@@ -950,7 +957,15 @@ def upload_documents() -> ResponseReturnValue:
     if not isinstance(files, (list, tuple)):
         files = [files]
 
-    staged_files = _stage_upload_files(list(files))
+    try:
+        staged_files = _stage_upload_files(list(files))
+    except OSError:
+        current_app.logger.exception("No se pudo escribir la subida en el almacenamiento documental")
+        message = t("documents.upload.storage_error")
+        if wants_json_response():
+            return jsonify({"error": message}), 503
+        flash(message, "danger")
+        return redirect(url_for(DOCUMENTS))
     if not staged_files:
         flash("No se ha subido ningÃºn PDF vÃ¡lido.", "warning")
         return redirect(url_for(DOCUMENTS))
