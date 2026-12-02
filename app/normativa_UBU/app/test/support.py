@@ -108,7 +108,7 @@ def _install_rag_stub() -> None:
     module.resolve_rag_llm_model = lambda model=None: (model or "fake-model").strip() or "fake-model"
     module.get_ollama_execution_device = lambda: "CPU"
     module.qdrant_get_payloads = lambda point_ids: {}
-    module.qdrant_delete_by_filename = lambda filename: None
+    module.qdrant_delete_by_filename = lambda filename, **kwargs: None
     module.index_markdown = lambda *args, **kwargs: []
     module.obtener_mejor_chunk = obtener_mejor_chunk
     sys.modules["app.main.code.services.rag.PrototipoRAG"] = module

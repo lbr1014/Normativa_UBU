@@ -109,10 +109,17 @@ Página 1
         Comprueba que únicamente los archivos PDF válidos son almacenados e incorporados a la base de datos.
         """
         service = self._service()
-        pdf = FileStorage(stream=BytesIO(b"%PDF-1.4 data"), filename="uno.pdf")
-        txt = FileStorage(stream=BytesIO(b"hola"), filename="dos.txt")
+        from pypdf import PdfWriter
 
-        service.save_uploads([pdf, txt])
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=200)
+        stream = BytesIO()
+        writer.write(stream)
+        pdf = FileStorage(stream=stream, filename="uno.pdf")
+        txt = FileStorage(stream=BytesIO(b"hola"), filename="dos.pdf", content_type="application/pdf")
+        corrupt = FileStorage(stream=BytesIO(b"%PDF-1.4 data"), filename="incompleto.pdf")
+
+        service.save_uploads([pdf, txt, corrupt])
 
         docs = Documento.query.all()
         self.assertEqual(len(docs), 1)
@@ -445,6 +452,19 @@ Página 1
         self.assertIn(pending.nombre, current_docs)
         self.assertEqual(progress_calls[0], (0, 2))
 
+    def test_incomplete_ocr_is_neither_saved_nor_queued_for_vector_indexing(self):
+        service = self._service()
+        doc = self.create_document(nombre="partial-ocr.pdf")
+        partial = "# Reglamento\n\n<!-- OCR failed on page 2/3: error -->"
+        service.markdown_converter = MagicMock(return_value=partial)
+        self.assertEqual(service._process_pending_markdown_doc(doc, 1, 1), "failed")
+        self.assertFalse(service.has_markdown(doc))
+        self.assertIn("2/3", doc.error_message)
+        doc.markdown_content = partial
+        db.session.commit()
+        self.assertEqual(service.update_vector_db()["total"], 0)
+        self.assertIn(doc, service._collect_pending_markdown_docs()[0])
+
     def test_convert_pending_to_markdown_counts_skipped_from_existing_doc_during_processing(self):
         """
         Verifica el recuento correcto de documentos omitidos cuando ya disponen de contenido Markdown válido.
@@ -467,7 +487,7 @@ Página 1
         with self.assertRaises(JobCancelledError):
             service.convert_pending_to_markdown(should_cancel=lambda: True)
 
-    def test_prepare_document_for_vector_update_clears_relations_and_tolerates_remote_errors(self):
+    def test_prepare_document_for_vector_update_keeps_previous_index(self):
         """
         Verifica la preparación de documentos para su reindexación eliminando relaciones previas y gestionando errores remotos.
         """
@@ -483,8 +503,9 @@ Página 1
 
         self.assertEqual(doc.status, "procesado")
         self.assertIsNone(doc.error_message)
-        self.assertEqual(Chunk.query.filter_by(document_id=doc.id).count(), 0)
-        self.assertEqual(Embedding.query.count(), 0)
+        self.assertEqual(Chunk.query.filter_by(document_id=doc.id).count(), 1)
+        self.assertEqual(Embedding.query.count(), 1)
+        service.delete_chunks.assert_not_called()
 
     @patch("app.main.code.services.rag.PrototipoRAG.embedding_model", SimpleNamespace(
         model_id="test-embedding-model", embedding_size=3

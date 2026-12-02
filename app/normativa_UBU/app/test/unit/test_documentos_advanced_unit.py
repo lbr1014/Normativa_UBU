@@ -78,7 +78,7 @@ class DocumentosAdditionalCoverageUnitTest(BaseAppTestCase):
         data3 = service._read_stream_window(_StringReadStream(b""), storage, 8)
         self.assertTrue(data3.startswith(b"%PDF-"))
 
-    def test_is_pdf_upload_warns_on_missing_signature_but_returns_true(self):
+    def test_is_pdf_upload_rejects_missing_signature(self):
         """
         Verifica el comportamiento de la validación de archivos PDF cuando no se detecta la firma característica del formato, 
         manteniendo la compatibilidad con determinados escenarios de carga.
@@ -87,7 +87,7 @@ class DocumentosAdditionalCoverageUnitTest(BaseAppTestCase):
         stream = io.BytesIO(b"NOTPDF")
         stream.seek(1)
         fs = FileStorage(stream=stream, filename="doc.pdf", content_type="text/plain")
-        self.assertTrue(service._is_pdf_upload(fs))
+        self.assertFalse(service._is_pdf_upload(fs))
 
     def test_is_pdf_upload_handles_tell_and_restore_exceptions(self):
         """
@@ -133,7 +133,7 @@ class DocumentosAdditionalCoverageUnitTest(BaseAppTestCase):
         s = _RestoreAlways(b"XXXXXNOTPDFDATA")
         s.read(3)
         fs3 = FileStorage(stream=s, filename="doc.pdf", content_type="application/pdf")
-        self.assertTrue(service._is_pdf_upload(fs3))
+        self.assertFalse(service._is_pdf_upload(fs3))
 
         class _ProbeStringStream(io.BytesIO):
             def __init__(self, data):
@@ -156,7 +156,7 @@ class DocumentosAdditionalCoverageUnitTest(BaseAppTestCase):
         s2 = _ProbeStringStream(b"")
         s2.read(2)
         fs4 = FileStorage(stream=s2, filename="doc.pdf", content_type="text/plain")
-        self.assertTrue(service._is_pdf_upload(fs4))
+        self.assertFalse(service._is_pdf_upload(fs4))
 
     def test_page_count_exceptions_importerror_fallback_and_sort_empty(self):
         """

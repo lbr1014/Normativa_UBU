@@ -159,6 +159,7 @@ class Documento(db.Model):
         hash_changed = self.refresh_file_metadata(pdf_path, file_hash, modified_at)
         if hash_changed:
             self.clear_markdown_content()
+            status = status or "cargado"
 
         if status is not None:
             self.status = self.status_for_markdown(status, self.markdown_content)
@@ -175,7 +176,7 @@ class Documento(db.Model):
         Returns:
             ``True`` si el documento fue modificado.
         """
-        if self.markdown_content and self.status != "indexado":
+        if self.markdown_content and self.status not in {"indexado", "fallido", "procesado", STATUS_WITH_MARKDOWN}:
             self.status = STATUS_WITH_MARKDOWN
             self.clear_error()
             return True
@@ -190,8 +191,12 @@ class Documento(db.Model):
         """
         if markdown_content is not None:
             self.markdown_content = markdown_content
-        self.sync_existing_markdown_status()
-        self.clear_error()
+            self.status = STATUS_WITH_MARKDOWN
+            self.clear_error()
+        else:
+            self.sync_existing_markdown_status()
+            if self.status == "indexado":
+                self.clear_error()
 
     def mark_vector_processing(self) -> None:
         """

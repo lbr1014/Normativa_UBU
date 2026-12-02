@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
+import shutil
+import tempfile
 import unicodedata
 from dataclasses import dataclass
 from collections.abc import Iterable
@@ -22,6 +25,7 @@ from app.main.code.extensions import db
 from app.main.code.model.chunk import Chunk
 from app.main.code.model.documento import STATUS_WITH_MARKDOWN, Documento
 from app.main.code.model.embedding import Embedding
+from app.main.code.services.markdown.Conversion_markdown import OCR_FAILURE_MARKER, get_pdf_page_count
 
 ALLOWED_EXT = {".pdf"}
 MADRID_TZ = ZoneInfo("Europe/Madrid")
@@ -429,10 +433,7 @@ class DocumentosService:
                     content_type,
                     header_bytes[:32],
                 )
-                # Último fallback: si el navegador/werkzeug lo marca como PDF, lo aceptamos.
-                if "application/pdf" in (mimetype, content_type):
-                    return True
-            return True
+            return ok
 
         # Si no es seekable, no podemos comprobar firma sin consumir el stream.
         logger.warning("Upload: stream no seekable (%s). Se acepta por extensión.", getattr(file_storage, "filename", "-"))
@@ -467,7 +468,8 @@ class DocumentosService:
             ``True`` si el documento tiene Markdown actual y valido.
         """
 
-        return doc.has_markdown
+        markdown = doc.markdown_content or ""
+        return bool(markdown.strip()) and OCR_FAILURE_MARKER not in markdown
 
     def get_markdown_status_map(self, docs: Iterable[Documento]) -> dict[int, bool]:
         """
@@ -520,11 +522,43 @@ class DocumentosService:
 
 
             dest = self.resolve_pdf_path(f.filename)
-            f.save(dest)
-            self._upsert_from_path(dest, status="cargado")
+            with tempfile.TemporaryDirectory(prefix=".pdf-upload-", dir=dest.parent) as temp:
+                pending = Path(temp) / "pending"
+                previous = Path(temp) / "previous"
+                if getattr(f.stream, "seekable", lambda: False)():
+                    f.stream.seek(0)
+                f.save(pending)
+                with pending.open("rb") as stream:
+                    if b"%PDF-" not in stream.read(1024):
+                        continue
+                Documento.query.filter_by(path=str(dest)).with_for_update().first()
+                if dest.exists():
+                    if sha256_file(pending) == sha256_file(dest):
+                        self._upsert_from_path(dest, status=None)
+                        db.session.commit()
+                        saved += 1
+                        continue
+                try:
+                    get_pdf_page_count(pending)
+                except (RuntimeError, ValueError) as exc:
+                    db.session.rollback()
+                    logger.warning("PDF rechazado (%s): %s", dest.name, exc)
+                    continue
+                if dest.exists():
+                    shutil.copy2(dest, previous)
+                os.replace(pending, dest)
+                try:
+                    self._upsert_from_path(dest, status="cargado")
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
+                    if previous.exists():
+                        os.replace(previous, dest)
+                    else:
+                        dest.unlink(missing_ok=True)
+                    raise
             saved += 1
 
-        db.session.commit()
         return saved
 
     def sync_from_folder(self) -> None:
@@ -672,7 +706,7 @@ class DocumentosService:
             RuntimeError: Si no se pudo generar Markdown y no existía previamente.
             FileNotFoundError: Si el PDF no existe en disco.
         """
-        if doc.markdown_content and not force:
+        if self.has_markdown(doc) and not force:
             doc.mark_markdown_available()
             db.session.commit()
             return False
@@ -686,13 +720,18 @@ class DocumentosService:
 
             raise FileNotFoundError(f"PDF no existe en contenedor: {pdf_path}")
 
+        source_hash = doc.hash
         markdown_content = self.markdown_converter(pdf_path, on_page_start=on_page_start)
 
-        if not markdown_content:
+        if not markdown_content or not markdown_content.strip():
             raise RuntimeError(f"No se pudo guardar el Markdown generado para {doc.nombre}.")
+        if OCR_FAILURE_MARKER in markdown_content:
+            pages = re.findall(r"<!-- OCR failed on page (\d+/\d+):", markdown_content)
+            raise RuntimeError(f"Conversión incompleta por un fallo de OCR. Páginas: {', '.join(pages)}.")
+        db.session.refresh(doc, with_for_update=True)
+        if doc.hash != source_hash:
+            raise RuntimeError("El PDF cambió durante la conversión. Vuelve a convertir el documento.")
 
-        if force:
-            doc.status = STATUS_WITH_MARKDOWN
         doc.mark_markdown_available(markdown_content)
         db.session.commit()
         return True
@@ -711,7 +750,7 @@ class DocumentosService:
         changed_existing = False
 
         for doc in docs:
-            if doc.markdown_content:
+            if self.has_markdown(doc):
                 if doc.sync_existing_markdown_status():
                     changed_existing = True
                 skipped += 1
@@ -780,26 +819,23 @@ class DocumentosService:
             return "converted" if converted else "skipped"
         except JobCancelledError:
             raise
-        except DOCUMENTOS_RECOVERABLE_ERRORS:
+        except DOCUMENTOS_RECOVERABLE_ERRORS as exc:
             db.session.rollback()
+            doc.mark_failed(exc)
+            db.session.commit()
             return "failed"
 
     def _prepare_document_for_vector_update(self, doc: Documento) -> None:
-        """Marca el documento en proceso y elimina sus fragmentos anteriores."""
+        """Conserva el índice anterior mientras se preparan los nuevos vectores."""
         doc.mark_vector_processing()
-        db.session.commit()
-        try:
-            self.delete_chunks(doc.nombre)
-        except DOCUMENTOS_RECOVERABLE_ERRORS:
-            logger.exception(REMOTE_CHUNKS_DELETE_ERROR, doc.nombre)
-        doc.delete_vector_relations()
 
     def _index_vector_document(self, doc: Documento) -> int:
         """Indexa el Markdown guardado, incluyendo la estructura y los metadatos."""
         from .rag.PrototipoRAG import index_markdown
 
+        db.session.refresh(doc, with_for_update=True)
         markdown = doc.markdown_content
-        if not markdown or not markdown.strip():
+        if not self.has_markdown(doc):
             raise ValueError("El documento debe convertirse a Markdown antes de indexarlo.")
 
         document_metadata = extract_document_metadata_from_markdown(markdown, Path(doc.nombre).stem)
@@ -817,8 +853,11 @@ class DocumentosService:
         if not vector_docs:
             raise RuntimeError("El Markdown no produjo fragmentos indexables.")
 
+        doc.delete_vector_relations()
         update_sql(doc, vector_docs)
         doc.mark_indexed(len(vector_docs))
+        db.session.flush()
+        self.delete_chunks(Path(doc.path).name, keep_ids=[str(vector_doc.id) for vector_doc in vector_docs])
         db.session.commit()
         return len(vector_docs)
 
@@ -1009,6 +1048,7 @@ class DocumentosService:
         docs = Documento.query.filter(
             Documento.markdown_content.is_not(None),
             db.func.trim(Documento.markdown_content) != "",
+            ~Documento.markdown_content.contains(OCR_FAILURE_MARKER),
             Documento.status.in_(["cargado", STATUS_WITH_MARKDOWN, "fallido", "procesado"])
             | ((Documento.status == "indexado") & ~current_embeddings)
         ).all()

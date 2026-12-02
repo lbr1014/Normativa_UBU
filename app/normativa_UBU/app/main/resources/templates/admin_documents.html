@@ -247,6 +247,9 @@
                               <span class="badge text-bg-info">{{ t("docs.processing") }}</span>
                             {% elif d.status == "fallido" %}
                               <span class="badge text-bg-danger">{{ t("docs.failed") }}</span>
+                              {% if d.error_message %}
+                                <small class="text-break">{{ d.error_message }}</small>
+                              {% endif %}
                             {% elif d.status == "con markdown" %}
                               <span class="badge text-bg-primary">{{ t("docs.with_markdown") }}</span>
                             {% else %}

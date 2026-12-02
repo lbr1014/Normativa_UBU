@@ -18,6 +18,7 @@ from pathlib import Path
 
 import httpx
 from pdf2image import convert_from_path, pdfinfo_from_path
+from pdf2image.exceptions import PDFInfoNotInstalledError, PDFPageCountError, PDFPopplerTimeoutError, PDFSyntaxError
 from PIL import Image
 
 try:
@@ -40,6 +41,9 @@ PROMPT_BASE = """
 You are converting a Spanish PDF (often legal / administrative) into clean Markdown.
 
 Rules:
+- Transcribe the visible Spanish text verbatim. Keep accents, figures, dates, and legal references.
+- Do not summarize, correct, translate, or complete unreadable text. Mark unreadable text as [ilegible].
+- Keep the order of the content, all list items, and the original relationships between table rows and columns.
 - Use Markdown headings:
   - Level 1: main section numbers like "1. DISPOSICIONES GENERALES", etc.
   - Level 2: "1.1.", "1.2.", etc.
@@ -90,7 +94,10 @@ OCR_RETRY_MAX_IMAGE_SIDES = [
     for value in os.getenv("OCR_RETRY_MAX_IMAGE_SIDES", "1600,1280,1024,896,768").split(",")
     if value.strip()
 ]
-OCR_PAGE_FAILURE_MODE = os.getenv("OCR_PAGE_FAILURE_MODE", "placeholder").strip().lower()
+OCR_PAGE_FAILURE_MODE = os.getenv("OCR_PAGE_FAILURE_MODE", "raise").strip().lower()
+PDF_PAGE_MARKER = re.compile(r"^<!-- pdf-page: ([1-9]\d*) -->$")
+OCR_FAILURE_MARKER = "<!-- OCR failed on page "
+LIST_ITEM = re.compile(r"^(?:[-+*]\s+|\d+[.)]\s+|[a-z][)]\s+)", re.IGNORECASE)
 PDF_INFO_TIMEOUT_SECONDS = int(os.getenv("PDF_INFO_TIMEOUT_SECONDS", "30"))
 PDF_RENDER_TIMEOUT_SECONDS = int(os.getenv("PDF_RENDER_TIMEOUT_SECONDS", "120"))
 PDF_OUTLINE_HEADING_MAX_LEVEL = int(os.getenv("PDF_OUTLINE_HEADING_MAX_LEVEL", "6"))
@@ -297,7 +304,7 @@ def _page_failure_markdown(page_number: int, total_pages: int, error: Exception)
     """
     message = str(error).replace("\n", " ").strip()
     return (
-        f"<!-- OCR failed on page {page_number}/{total_pages}: {message} -->\n\n"
+        f"{OCR_FAILURE_MARKER}{page_number}/{total_pages}: {message} -->\n\n"
         f"> [OCR no disponible para la página {page_number}/{total_pages}. "
         "La conversión continuó con el resto del documento.]"
     )
@@ -332,6 +339,7 @@ def _build_chat_payload(
         "stream": False,
         "options": {
             "num_gpu": num_gpu,
+            "temperature": 0,
         },
     }
 
@@ -420,7 +428,10 @@ def get_pdf_page_count(pdf_path: Path) -> int:
         RuntimeError: Si no se puede determinar el número de páginas
                      o si el documento no tiene páginas válidas.
     """
-    info = pdfinfo_from_path(str(pdf_path), timeout=PDF_INFO_TIMEOUT_SECONDS)
+    try:
+        info = pdfinfo_from_path(str(pdf_path), timeout=PDF_INFO_TIMEOUT_SECONDS)
+    except (PDFInfoNotInstalledError, PDFPageCountError, PDFPopplerTimeoutError, PDFSyntaxError) as exc:
+        raise RuntimeError(f"No se pudo leer el PDF {pdf_path.name}: {exc}") from exc
     pages = int(info.get("Pages", 0))
     if pages <= 0:
         raise RuntimeError(f"No se pudo determinar el número de páginas de {pdf_path.name}.")
@@ -431,7 +442,11 @@ def _normalize_line_for_repetition(line: str) -> str:
     """
     Normaliza una línea para comparar cabeceras y pies entre páginas.
     """
-    normalized = re.sub(r"\d+", "#", line.casefold())
+    normalized = line.casefold()
+    if re.fullmatch(r"(?:p[aá]gina|page)\s+\d+(?:\s*(?:/|de)\s*\d+)?", normalized):
+        normalized = re.sub(r"\d+", "#", normalized)
+    if "tel.:" in normalized and "e-mail:" in normalized:
+        normalized = re.sub(r"(?<=burgos)\s+\d+(?=\s+e-mail:)", "", normalized)
     normalized = re.sub(r"\s+", " ", normalized).strip(" -\t\r\n")
     return normalized
 
@@ -465,7 +480,7 @@ def is_native_pdf_text_usable(text: str) -> bool:
     )
 
 
-def extract_native_page_text(pdf_path: Path, page_number: int) -> str:
+def extract_native_page_text(pdf_path: Path, page_number: int, *, reader=None) -> str:
     """
     Extrae texto embebido de una página PDF sin renderizarla.
     """
@@ -473,7 +488,8 @@ def extract_native_page_text(pdf_path: Path, page_number: int) -> str:
         return ""
 
     try:
-        reader = PdfReader(str(pdf_path))
+        if reader is None:
+            reader = PdfReader(str(pdf_path))
         if page_number < 1 or page_number > len(reader.pages):
             return ""
         page = reader.pages[page_number - 1]
@@ -484,39 +500,93 @@ def extract_native_page_text(pdf_path: Path, page_number: int) -> str:
         return ""
 
 
+def _native_table_rows(text: str) -> str:
+    """Preserve simple tabular grids with aligned text and numeric cells."""
+    lines = text.splitlines()
+    start = 0
+    while start < len(lines):
+        first = lines[start].strip()
+        cells = re.split(r" {3,}|\t+", first)
+        if len(cells) < 2:
+            start += 1
+            continue
+        rows = [cells]
+        for line in lines[start + 1:]:
+            cells = re.split(r" {3,}|\t+", line.strip())
+            if len(cells) != len(rows[0]):
+                break
+            rows.append(cells)
+        if len(rows) >= 3 and any(
+            re.fullmatch(r"[\d.,%€ -]+", cell) for row in rows[1:] for cell in row[1:]
+        ):
+            markdown_rows = [
+                "| " + " | ".join(cell.replace("|", r"\|") for cell in row) + " |"
+                for row in [rows[0], ["---"] * len(rows[0]), *rows[1:]]
+            ]
+            lines[start:start + len(rows)] = markdown_rows
+            start += len(markdown_rows)
+        else:
+            start += len(rows)
+    return "\n".join(lines)
+
+
 def markdown_to_blocks(markdown: str, page_number: int, source: str) -> list[MarkdownBlock]:
     """
     Convierte texto plano/Markdown de una página a bloques intermedios.
     """
     blocks = []
     paragraph_lines = []
-    position = 0
+    html_table = False
+
+    def add(text: str, kind: str) -> None:
+        blocks.append(MarkdownBlock(text, page_number, kind, source, len(blocks)))
 
     def flush_paragraph() -> None:
-        nonlocal position
         if not paragraph_lines:
             return
         text = " ".join(line.strip() for line in paragraph_lines if line.strip()).strip()
         paragraph_lines.clear()
         if text:
-            blocks.append(MarkdownBlock(text=text, page_number=page_number, kind="paragraph", source=source, position=position))
-            position += 1
+            add(text, "paragraph")
 
     text = markdown or ""
     if source == "native":
-        text = re.sub(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=[a-zá-ú])", "", text)
+        text = re.sub(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=[a-záéíóúüñ])", "", text)
+        text = _native_table_rows(text)
+    elif re.fullmatch(r"\s*```(?:markdown|md)?\s*\n.*\n```\s*", text, re.DOTALL | re.IGNORECASE):
+        text = "\n".join(text.strip().splitlines()[1:-1])
     for raw_line in text.splitlines():
         line = raw_line.strip()
+        if html_table or re.match(r"<table[\s>]", line, re.IGNORECASE):
+            flush_paragraph()
+            add(raw_line.rstrip(), "table")
+            html_table = not bool(re.search(r"</table\s*>", line, re.IGNORECASE))
+            continue
         if not line:
             flush_paragraph()
             continue
-        if source == "native" and re.match(r"^Art[ií]culo\s+\d+", line, re.IGNORECASE):
+        if re.match(r"^Art[ií]culo\s+\d+", line, re.IGNORECASE):
             line = f"## {line}"
-        if line.startswith(("#", "-", "*", "|", ">", "<")) or re.match(r"^\d+[\).]\s+", line):
+        elif re.fullmatch(
+            r"Disposici[oó]n\s+(?:adicional|transitoria|derogatoria|final)(?:\s+\w+)?[.:]?",
+            line, flags=re.IGNORECASE,
+        ):
+            line = f"## {line}"
+        elif not _should_skip_line(raw_line if source == "ocr" else line, line):
+            line = (
+                _process_spanish_ordinal_heading(line)
+                or _process_normative_heading(line)
+                or _process_generic_normative_heading(line)
+                or line
+            )
+        if line.startswith(("#", "|", ">", "<")) or LIST_ITEM.match(line):
             flush_paragraph()
-            kind = "heading" if line.startswith("#") else "table" if line.startswith("|") else "list" if line.startswith(("-", "*")) or re.match(r"^\d+[\).]\s+", line) else "block"
-            blocks.append(MarkdownBlock(text=line, page_number=page_number, kind=kind, source=source, position=position))
-            position += 1
+            kind = "heading" if line.startswith("#") else "table" if line.startswith("|") else "list" if LIST_ITEM.match(line) else "block"
+            if kind == "list":
+                indent = raw_line[:len(raw_line) - len(raw_line.lstrip())] if source == "ocr" else ""
+                marker = "- " if re.match(r"^[a-z]\)", line, re.IGNORECASE) else ""
+                line = indent + marker + line
+            add(line, kind)
             continue
         paragraph_lines.append(line)
 
@@ -535,7 +605,10 @@ def _detect_repeated_edge_lines(page_blocks: list[list[MarkdownBlock]]) -> set[s
 
     edge = max(1, HEADER_FOOTER_EDGE_LINES)
     for page_index, blocks in enumerate(page_blocks, start=1):
-        candidates = [block.text for block in blocks[:edge]] + [block.text for block in blocks[-edge:]]
+        candidates = [
+            block.text for block in blocks[:edge] + blocks[-edge:]
+            if block.kind == "paragraph" and len(block.text) <= 150
+        ]
         for line in candidates:
             normalized = _normalize_line_for_repetition(line)
             if len(normalized) >= 4:
@@ -560,23 +633,26 @@ def _is_joinable_paragraph(previous: str, current: str) -> bool:
     return current[:1].islower() or previous.endswith("-")
 
 
-def normalize_document_blocks(page_blocks: list[list[MarkdownBlock]]) -> list[MarkdownBlock]:
+def normalize_document_blocks(page_blocks: list[list[MarkdownBlock]], *, preserve_pages: bool = False) -> list[MarkdownBlock]:
     """
     Normaliza globalmente bloques: elimina cabeceras/pies repetidos y une párrafos partidos por páginas.
     """
     repeated = _detect_repeated_edge_lines(page_blocks)
     normalized_blocks: list[MarkdownBlock] = []
 
+    edge = max(1, HEADER_FOOTER_EDGE_LINES)
     for blocks in page_blocks:
-        for block in blocks:
-            if _normalize_line_for_repetition(block.text) in repeated:
+        for index, block in enumerate(blocks):
+            is_edge = index < edge or index >= len(blocks) - edge
+            if is_edge and block.kind == "paragraph" and _normalize_line_for_repetition(block.text) in repeated:
                 continue
             text = block.text.strip()
             if not text:
                 continue
             if normalized_blocks and block.kind == "paragraph" and normalized_blocks[-1].kind == "paragraph":
                 previous = normalized_blocks[-1]
-                if _is_joinable_paragraph(previous.text, text):
+                same_page = previous.page_number == block.page_number
+                if (same_page or not preserve_pages) and _is_joinable_paragraph(previous.text, text):
                     separator = "" if previous.text.endswith("-") else " "
                     joined = previous.text.rstrip("-") + separator + text
                     normalized_blocks[-1] = MarkdownBlock(joined, previous.page_number, previous.kind, previous.source, previous.position)
@@ -586,11 +662,23 @@ def normalize_document_blocks(page_blocks: list[list[MarkdownBlock]]) -> list[Ma
     return normalized_blocks
 
 
-def render_blocks_to_markdown(blocks: list[MarkdownBlock]) -> str:
+def render_blocks_to_markdown(blocks: list[MarkdownBlock], *, page_markers: bool = False) -> str:
     """
     Renderiza la representación intermedia a Markdown final.
     """
-    return "\n\n".join(block.text for block in blocks if block.text.strip())
+    output = []
+    previous = None
+    for block in blocks:
+        if not block.text.strip():
+            continue
+        if page_markers and (previous is None or block.page_number != previous.page_number):
+            output.append(f"\n\n<!-- pdf-page: {block.page_number} -->\n\n")
+        elif previous is not None:
+            compact = block.kind in {"list", "table"} and block.kind == previous.kind
+            output.append("\n" if compact else "\n\n")
+        output.append(block.text)
+        previous = block
+    return "".join(output).strip()
 
 
 def pdf_page_to_image(pdf_path: Path, page_number: int, output_dir: Path, dpi: int = PDF_RENDER_DPI) -> Path:
@@ -609,15 +697,18 @@ def pdf_page_to_image(pdf_path: Path, page_number: int, output_dir: Path, dpi: i
     Raises:
         RuntimeError: Si no se puede convertir la página.
     """
-    images = convert_from_path(
-        str(pdf_path),
-        dpi=dpi,
-        first_page=page_number,
-        last_page=page_number,
-        fmt="png",
-        single_file=True,
-        timeout=PDF_RENDER_TIMEOUT_SECONDS,
-    )
+    try:
+        images = convert_from_path(
+            str(pdf_path),
+            dpi=dpi,
+            first_page=page_number,
+            last_page=page_number,
+            fmt="png",
+            single_file=True,
+            timeout=PDF_RENDER_TIMEOUT_SECONDS,
+        )
+    except (PDFInfoNotInstalledError, PDFPageCountError, PDFPopplerTimeoutError, PDFSyntaxError) as exc:
+        raise RuntimeError(f"No se pudo renderizar la página {page_number} de {pdf_path.name}: {exc}") from exc
     if not images:
         raise RuntimeError(f"No se pudo convertir la página {page_number} de {pdf_path.name}.")
 
@@ -716,7 +807,10 @@ async def ocr_page_with_nanonets_async(
                         client,
                         _build_chat_payload(user_content, image_base64, num_gpu, model_name=resolved_model),
                     )
-                    return data["message"]["content"]
+                    content = data["message"]["content"]
+                    if not isinstance(content, str) or not content.strip() or data.get("done_reason") == "length":
+                        raise OllamaOCRException("El OCR devolvió una página vacía o truncada.")
+                    return content
                 except (OllamaOCRException, KeyError) as exc:
                     last_error = exc
     finally:
@@ -1154,6 +1248,13 @@ async def process_pdf_async(pdf_path: Path, on_page_start=None, model_name: str 
             render_semaphore = asyncio.Semaphore(max(1, int(OCR_RENDER_CONCURRENCY or 1)))
             ocr_semaphore = asyncio.Semaphore(max(1, int(OCR_CONCURRENCY or 1)))
             from app.main.code.services.resource_priority import wait_for_rag_idle_async
+            native_lock = asyncio.Lock()
+            reader = None
+            if PdfReader is not None and pdf_path.is_file():
+                try:
+                    reader = await asyncio.to_thread(PdfReader, str(pdf_path))
+                except (OSError, PdfReadError, ValueError):
+                    logger.info("No se pudo abrir la capa de texto de %s.", pdf_path.name)
 
             async def process_page(page_number: int) -> None:
                 logger.info("Página %s/%s", page_number, total_pages)
@@ -1161,7 +1262,9 @@ async def process_pdf_async(pdf_path: Path, on_page_start=None, model_name: str 
                     on_page_start(page_number, total_pages)
 
                 t0 = time.perf_counter()
-                native_text = await asyncio.to_thread(extract_native_page_text, pdf_path, page_number)
+                async with native_lock:
+                    options = {"reader": reader} if reader is not None else {}
+                    native_text = await asyncio.to_thread(extract_native_page_text, pdf_path, page_number, **options)
                 timings["native_s"].append(time.perf_counter() - t0)
                 if is_native_pdf_text_usable(native_text):
                     logger.info("Página %s/%s: usando texto nativo PDF", page_number, total_pages)
@@ -1199,19 +1302,27 @@ async def process_pdf_async(pdf_path: Path, on_page_start=None, model_name: str 
                     except OSError:
                         pass
 
-            await asyncio.gather(*(process_page(i) for i in range(1, total_pages + 1)))
+            batch_size = max(1, OCR_RENDER_CONCURRENCY, OCR_CONCURRENCY)
+            for first in range(1, total_pages + 1, batch_size):
+                results = await asyncio.gather(
+                    *(process_page(i) for i in range(first, min(first + batch_size, total_pages + 1))),
+                    return_exceptions=True,
+                )
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
     t_cleanup = time.perf_counter()
     page_markdowns = [render_blocks_to_markdown(blocks or []) for blocks in page_blocks]
-    page_markdowns = apply_pdf_outline_headings(page_markdowns, get_pdf_outline_headings(pdf_path))
+    with_outline = apply_pdf_outline_headings(page_markdowns, get_pdf_outline_headings(pdf_path))
     page_blocks = [
-        markdown_to_blocks(page_markdown or "", page_number, source="normalized")
-        for page_number, page_markdown in enumerate(page_markdowns, start=1)
+        blocks or [] if original == updated else markdown_to_blocks(updated or "", page_number, source="ocr")
+        for page_number, (blocks, original, updated) in enumerate(zip(page_blocks, page_markdowns, with_outline), start=1)
     ]
-    document_blocks = normalize_document_blocks(page_blocks)
-    full_md = render_blocks_to_markdown(document_blocks)
+    document_blocks = normalize_document_blocks(page_blocks, preserve_pages=True)
+    full_md = render_blocks_to_markdown(document_blocks, page_markers=True)
     full_md = clean_index_dots(full_md)
     full_md = normalize_headings(full_md)
     timings["cleanup_s"].append(time.perf_counter() - t_cleanup)

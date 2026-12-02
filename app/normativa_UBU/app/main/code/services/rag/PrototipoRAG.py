@@ -1205,7 +1205,7 @@ def build_qdrant_metadata_filter(**metadata: Any) -> qmodels.Filter | None:
     )
 
 
-def qdrant_delete_by_filename(filename: str) -> None:
+def qdrant_delete_by_filename(filename: str, *, keep_ids: list[str] | None = None) -> None:
     """
     Elimina de Qdrant todos los chunks asociados a un archivo PDF concreto.
     Esta funciÃ³n se utiliza cuando se detecta que un PDF ha cambiado. Primero eliminan los chunks
@@ -1214,13 +1214,30 @@ def qdrant_delete_by_filename(filename: str) -> None:
     Argumentos:
         filename: Nombre del archivo PDF a eliminar de la base vectorial.
     """
-    VectorBaseDocument._ensure_collection()
-    qdrant.delete(
-        collection_name=VectorBaseDocument.get_collection_name(),
-        points_selector=qmodels.FilterSelector(
-            filter=build_qdrant_metadata_filter(filename=filename)
-        ),
-    )
+    filters = build_qdrant_metadata_filter(filename=filename)
+    if keep_ids:
+        filters.must_not = [qmodels.HasIdCondition(has_id=keep_ids)]
+    collection = VectorBaseDocument.get_collection_name()
+    try:
+        qdrant.get_collection(collection)
+    except ValueError:
+        # Qdrant local raises ValueError when the collection does not exist.
+        return
+    except UnexpectedResponse as exc:
+        if exc.status_code == 404:
+            return
+        raise RuntimeError(f"No se pudo consultar la colección de {filename}.") from exc
+    except QDRANT_RECOVERABLE_ERRORS as exc:
+        raise RuntimeError(f"No se pudo consultar la colección de {filename}.") from exc
+
+    try:
+        qdrant.delete(
+            collection_name=collection,
+            points_selector=qmodels.FilterSelector(filter=filters),
+            wait=True,
+        )
+    except QDRANT_RECOVERABLE_ERRORS as exc:
+        raise RuntimeError(f"No se pudieron retirar los vectores anteriores de {filename}.") from exc
 
 def qdrant_get_payloads(point_ids: list[str]) -> dict[str, dict]:
     """ Recupera los datos de Qdrant (playloads sin metadatos) para una lista de identificadores, manejando errores y devolviendo un diccionario con los payloads encontrados.
@@ -1389,9 +1406,18 @@ class VectorBaseDocument(BaseModel, Generic[T]):
             cls: La clase de los documentos a guardar (subclase de VectorBaseDocument).
             docs: Lista de instancias a guardar. Cada una se convertirÃ¡ en un punto de Qdrant usando `to_point()`.
         """
-        cls._ensure_collection()
-        points = [d.to_point() for d in docs]
-        qdrant.upsert(collection_name=cls.get_collection_name(), points=points)
+        collection = cls.get_collection_name()
+        try:
+            cls._ensure_collection()
+            for start in range(0, len(docs), 128):
+                points = [doc.to_point() for doc in docs[start:start + 128]]
+                qdrant.upsert(collection_name=collection, points=points, wait=True)
+        except QDRANT_RECOVERABLE_ERRORS as exc:
+            try:
+                qdrant.delete(collection_name=collection, points_selector=[str(doc.id) for doc in docs], wait=True)
+            except QDRANT_RECOVERABLE_ERRORS:
+                logger.exception("No se pudieron retirar los vectores de la escritura fallida.")
+            raise RuntimeError("Qdrant no pudo guardar los fragmentos.") from exc
 
     @classmethod
     def bulk_find(
@@ -1564,6 +1590,19 @@ def _chunk_markdown_with_section_hierarchy(
     current_path: list[str] | None = None
     section_stack: dict[int, str] = {}
 
+    def bounded_lines(line: str):
+        count = token_len(tokenizer, line)
+        if count is None:
+            raise ValueError("No se pudo tokenizar un fragmento del Markdown.")
+        if count <= max_len or len(line) <= 1:
+            yield line, count
+            return
+        middle = len(line) // 2
+        split = line.rfind(" ", middle // 2, middle + 1)
+        split = split if split > 0 else middle
+        yield from bounded_lines(line[:split].rstrip())
+        yield from bounded_lines(line[split:].lstrip())
+
     def active_hierarchy() -> dict[str, str]:
         return {str(level): title for level, title in sorted(section_stack.items())}
 
@@ -1595,7 +1634,16 @@ def _chunk_markdown_with_section_hierarchy(
             current_path = None
             current_tokens = 0
 
+    from app.main.code.services.markdown.Conversion_markdown import PDF_PAGE_MARKER
+
     for line in iter_clean_lines(text):
+        if marker := PDF_PAGE_MARKER.fullmatch(line):
+            if current:
+                flush()
+            current, current_tokens = [], 0
+            current_hierarchy, current_path = None, None
+            page = int(marker[1])
+            continue
         heading_level = _infer_heading_level(line)
         if heading_level is not None:
             if current:
@@ -1627,21 +1675,18 @@ def _chunk_markdown_with_section_hierarchy(
                 )
             continue
 
-        line_tokens = token_len(tokenizer, line)
-        if line_tokens is None:
-            continue
+        for part, line_tokens in bounded_lines(line):
+            if current_tokens + line_tokens > max_len and current:
+                flush()
+                if current_tokens + line_tokens > max_len:
+                    current, current_tokens = [], 0
 
-        line_hierarchy = active_hierarchy()
-        line_path = active_path()
-        if current_tokens + line_tokens > max_len and current:
-            flush()
+            if not current:
+                current_hierarchy = active_hierarchy()
+                current_path = active_path()
 
-        if not current:
-            current_hierarchy = dict(line_hierarchy)
-            current_path = list(line_path)
-
-        current.append((line, line_tokens))
-        current_tokens += line_tokens
+            current.append((part, line_tokens))
+            current_tokens += line_tokens
 
     if current:
         chunk = " ".join(line for line, _ in current).strip()

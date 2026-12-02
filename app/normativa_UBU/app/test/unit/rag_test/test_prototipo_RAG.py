@@ -292,9 +292,13 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
         """
         module = self.m
         module.qdrant = MagicMock()
-        with patch.object(module.VectorBaseDocument, "_ensure_collection"):
+        with patch.object(module.VectorBaseDocument, "_ensure_collection", side_effect=AssertionError):
             module.qdrant_delete_by_filename("a.pdf")
         module.qdrant.delete.assert_called_once()
+        module.qdrant.delete.reset_mock()
+        module.qdrant.get_collection.side_effect = ValueError("Collection not found")
+        module.qdrant_delete_by_filename("a.pdf")
+        module.qdrant.delete.assert_not_called()
 
     def test_vector_base_document_collection_and_mappings(self):
         """
@@ -1507,6 +1511,20 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
             {"1": "TERCERA: Requisitos", "2": "1. Solicitud"},
         )
         self.assertEqual(detail.section_path, ["TERCERA: Requisitos", "1. Solicitud"])
+
+    def test_markdown_chunks_keep_pages_and_split_long_paragraphs(self):
+        module = self.m
+        tokenizer = SimpleNamespace(tokenize=str.split)
+        module.embedding_model = SimpleNamespace(tokenizer=tokenizer, max_input_length=10)
+        body = " ".join(f"palabra{i}" for i in range(50))
+        markdown = f"<!-- pdf-page: 1 -->\n## Artículo 1\n{body}\n<!-- pdf-page: 2 -->\nFin del artículo"
+        chunks = module.chunk_text_with_structure(markdown, source="markdown")
+        self.assertTrue(all(len(item.text.split()) <= 8 for item in chunks))
+        self.assertTrue(all("pdf-page" not in item.text for item in chunks))
+        self.assertEqual(chunks[-1].page, 2)
+        self.assertEqual(chunks[-1].text, "Fin del artículo")
+        self.assertEqual(chunks[-1].section_path, ["Artículo 1"])
+        self.assertTrue(any("palabra49" in item.text and item.page == 1 for item in chunks))
 
     def test_recuperacion_chunk_con_scores_filters_by_similarity(self):
         """

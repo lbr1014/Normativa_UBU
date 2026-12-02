@@ -241,6 +241,22 @@ class ConversionMarkdownUnitTest(unittest.TestCase):
         self.assertIn("Este párrafo continúa en la página siguiente.", markdown)
         self.assertIn("# 1. OBJETO", markdown)
 
+    def test_document_markdown_preserves_rows_and_page_boundaries(self):
+        source = "Curso   Nota\nA   7,5\nB   9,0"
+        pages = [
+            conversion.markdown_to_blocks(source, 1, "native"),
+            conversion.markdown_to_blocks(
+                "Artículo 1. Solicitud\nEl plazo es de quince días.\n\n- Primer punto\n  - Inciso\n- Segundo punto",
+                2, "ocr",
+            ),
+        ]
+        markdown = conversion.render_blocks_to_markdown(
+            conversion.normalize_document_blocks(pages, preserve_pages=True), page_markers=True,
+        )
+        self.assertIn("| Curso | Nota |\n| --- | --- |\n| A | 7,5 |\n| B | 9,0 |", markdown)
+        self.assertIn("<!-- pdf-page: 2 -->\n\n## Artículo 1. Solicitud\n\nEl plazo es de quince días.", markdown)
+        self.assertIn("- Primer punto\n  - Inciso\n- Segundo punto", markdown)
+
     def test_response_error_details_prefers_json_error_fields(self):
         """
         Comprueba que los detalles de error se extraen correctamente de respuestas JSON devueltas por servicios externos.

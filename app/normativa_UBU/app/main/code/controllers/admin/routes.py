@@ -675,7 +675,14 @@ def _stage_upload_files(files: list) -> list[dict[str, str]]:
             )
             continue
         staged_path = staging_dir / f"{uuid.uuid4().hex}_{safe_name}"
-        file_storage.save(staged_path)
+        try:
+            if getattr(file_storage.stream, "seekable", lambda: False)():
+                file_storage.stream.seek(0)
+            file_storage.save(staged_path)
+        except (OSError, ValueError):
+            staged_path.unlink(missing_ok=True)
+            current_app.logger.exception("No se pudo preparar la subida de %s", safe_name)
+            continue
         staged_files.append({"filename": safe_name, "path": str(staged_path)})
 
     return staged_files
@@ -728,7 +735,9 @@ def upload_documents_async(*, app, job_id: int, staged_files: list[dict[str, str
                     db.session.commit()
                     upload = _StagedUpload(filename, Path(item["path"]))
                     uploads.append(upload)
-                    saved += service.save_uploads([upload])
+                    count = service.save_uploads([upload])
+                    saved += count
+                    failed += 1 - count
                 except (OSError, SQLAlchemyError, RuntimeError, ValueError):
                     failed += 1
                     db.session.rollback()
@@ -1917,11 +1926,16 @@ def view_document(doc_id: int) -> ResponseReturnValue:
             extensions=["extra", "fenced_code", "tables", "toc"],
             output_format="html5",
         )
-        return render_template(
-            "view_markdown.html",
-            doc=doc,
-            content=Markup(rendered),
-            lang=get_locale(),
+        return Response(
+            render_template(
+                "view_markdown.html",
+                doc=doc,
+                content=Markup(rendered),
+                lang=get_locale(),
+            ),
+            headers={
+                "Content-Security-Policy": "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; sandbox",
+            },
         )
 
     pdf_path = Path(doc.path)
