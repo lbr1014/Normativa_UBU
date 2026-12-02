@@ -884,6 +884,7 @@ class DocumentosService:
             error: Excepcion que explica el fallo.
         """
         db.session.rollback()
+        logger.error("Error de indexación vectorial en %s", doc.nombre, exc_info=error)
         doc.mark_failed(error)
         db.session.commit()
 

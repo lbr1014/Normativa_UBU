@@ -354,6 +354,22 @@ class AdminRoutesUnitTest(BaseAppTestCase):
         self.assertEqual(refreshed.progress, 100)
         mock_send.assert_called_once()
 
+        for indexed, expected_status in [(0, "failed"), (1, "done")]:
+            with self.subTest(indexed=indexed):
+                result_job = VectorUpdateState(status="queued", progress=0, cancel_requested=False)
+                db.session.add(result_job)
+                db.session.commit()
+                job_id = result_job.id
+                fake_service.update_vector_db.side_effect = None
+                fake_service.update_vector_db.return_value = {"indexed": indexed, "failed": 2}
+                with patch("app.main.code.controllers.admin.routes.documentos_service", return_value=fake_service):
+                    admin_routes.documentos_async(self.app, job_id, "admin@example.com", "http://docs.local")
+                db.session.expire_all()
+                result_job = db.session.get(VectorUpdateState, job_id)
+                self.assertEqual(result_job.status, expected_status)
+                self.assertIn("Documentos con errores: 2", result_job.error)
+                self.assertEqual(mock_send.call_args.kwargs["ok"], bool(indexed))
+
         precancelled = VectorUpdateState(status="queued", progress=0, cancel_requested=True)
         db.session.add(precancelled)
         db.session.commit()

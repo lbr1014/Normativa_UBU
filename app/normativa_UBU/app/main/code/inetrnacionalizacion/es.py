@@ -312,6 +312,7 @@ TRANSLATIONS_ES = {
     "vector.updating": "Actualizando base vectorial... ({progress}%)",
     "vector.updating_doc": "Actualizando base vectorial... ({progress}%) - {name}",
     "vector.done_ui": "Base vectorial actualizada.",
+    "vector.result_with_failures": "Documentos indexados: {indexed}. Documentos con errores: {failed}. Los detalles están en la lista de documentos.",
     "vector.cancelled_ui": "Actualización vectorial cancelada.",
     "vector.failed_ui": "Falló la actualización de la base vectorial.{error_suffix}",
     "vector.unknown_state": "Estado de actualización desconocido.",

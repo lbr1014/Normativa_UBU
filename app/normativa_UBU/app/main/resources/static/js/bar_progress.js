@@ -183,9 +183,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (text) text.textContent = message;
   }
 
-  function setUIDone(message) {
+  function setUIDone(message, variant = "success") {
     setUIProgress(100, message);
-    showToast(tr("jobs.done_generic"), message || tr("jobs.done_generic"), "success");
+    showToast(tr("jobs.done_generic"), message || tr("jobs.done_generic"), variant);
     setActiveJob(null, null);
     hideProgressBox();
     window.setTimeout(() => window.location.reload(), 600);
@@ -280,7 +280,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         if (status === "done") {
-          setUIDone(tr("vector.done_ui"));
+          setUIDone(data.error || tr("vector.done_ui"), data.error ? "warning" : "success");
           return;
         }
 

@@ -1569,19 +1569,26 @@ def documentos_async(app, job_id: int, user_email: str, docs_url: str, lang: str
                 db.session.commit()
                 return
 
-            _mark_job_done(job)
+            indexed = stats.get("indexed", 0)
+            failed = stats.get("failed", 0)
+            summary = translate_for(lang, "vector.result_with_failures", indexed=indexed, failed=failed) if failed else None
+            if failed and not indexed:
+                _mark_job_failed(job, summary)
+            else:
+                _mark_job_done(job)
+                job.error = summary
             db.session.commit()
 
             _send_email_safe(
                 send_update_finished_email,
                 "No se pudo enviar el correo de fin de actualizacion vectorial",
                 to_email=user_email,
-                ok=True,
-                message=translate_for(lang, "vector.done_email"),
+                ok=job.status == "done",
+                message=summary or translate_for(lang, "vector.done_email"),
                 job_id=job.id,
                 docs_url=docs_url,
-                indexed_docs=stats.get("indexed", 0),
-                failed_docs=stats.get("failed", 0),
+                indexed_docs=indexed,
+                failed_docs=failed,
             )
         except JobCancelledError:
             db.session.rollback()

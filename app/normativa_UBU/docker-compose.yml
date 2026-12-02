@@ -24,7 +24,7 @@ services:
     restart: unless-stopped
 
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.20.3
     container_name: flask_qdrant
     expose:
       - "${QDRANT_INTERNAL_PORT}"

@@ -306,6 +306,7 @@ TRANSLATIONS_EN={
     "vector.updating": "Updating vector database... ({progress}%)",
     "vector.updating_doc": "Updating vector database... ({progress}%) - {name}",
     "vector.done_ui": "Vector database updated.",
+    "vector.result_with_failures": "Indexed documents: {indexed}. Documents with errors: {failed}. See the document list for details.",
     "vector.cancelled_ui": "Vector database update cancelled.",
     "vector.failed_ui": "Vector database update failed.{error_suffix}",
     "vector.unknown_state": "Unknown update state.",
