@@ -455,7 +455,8 @@ def _native_text_quality(text: str) -> dict[str, float]:
     """
     Calcula señales simples para decidir si el texto embebido de una página es utilizable.
     """
-    compact = re.sub(r"\s+", "", text or "")
+    # Los puntos de relleno del índice no indican que el texto esté dañado.
+    compact = re.sub(r"\s+", "", clean_index_dots(text or ""))
     if not compact:
         return {"chars": 0, "alpha_ratio": 0.0, "garbled_ratio": 1.0}
 
