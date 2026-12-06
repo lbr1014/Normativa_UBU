@@ -93,6 +93,8 @@
   const submit = form.querySelector('[type="submit"]');
   const cancel = form.querySelector("[data-chat-cancel]");
   const status = form.querySelector("[data-chat-status]");
+  const spinner = form.querySelector("[data-chat-spinner]");
+  const progress = form.querySelector("[data-chat-progress]");
   const answer = document.querySelector("[data-chat-answer]");
   const answerPanel = document.querySelector("[data-chat-answer-panel]");
   const questionPanel = document.querySelector("[data-chat-question-panel]");
@@ -104,6 +106,18 @@
     submit.disabled = busy;
     question.readOnly = busy;
     cancel.hidden = !busy || activeJob === null;
+  }
+
+  function showProgress(message) {
+    if (status.textContent !== message) status.textContent = message;
+    spinner.hidden = false;
+    progress.hidden = false;
+  }
+
+  function finish() {
+    spinner.hidden = true;
+    progress.hidden = true;
+    setBusy(false);
   }
 
   async function request(url, body) {
@@ -131,7 +145,8 @@
       while (true) {
         const data = await request(jobUrl(form.dataset.statusUrl, job));
         if (data.status === "queued" || data.status === "running") {
-          status.textContent = data.message || tr("rag.querying");
+          showProgress(data.message || tr("rag.querying"));
+          cancel.disabled ||= Boolean(data.cancel_requested);
           await new Promise((resolve) => window.setTimeout(resolve, 900));
           continue;
         }
@@ -158,7 +173,7 @@
       status.textContent = error.message || tr("rag.status_error");
     } finally {
       activeJob = null;
-      setBusy(false);
+      finish();
     }
   }
 
@@ -175,7 +190,7 @@
     answer.replaceChildren();
     renderTrace(trace, []);
     setBusy(true);
-    status.textContent = tr("rag.sending");
+    showProgress(tr("rag.sending"));
     try {
       const data = await request(form.action, new FormData(form));
       questionPanel.querySelector("[data-chat-question]").textContent = question.value.trim();
@@ -183,7 +198,7 @@
       await track(data.job_id);
     } catch (error) {
       status.textContent = error.message || tr("rag.unexpected_error");
-      setBusy(false);
+      finish();
     }
   });
 
@@ -211,6 +226,7 @@
     url.searchParams.set("conversation_id", form.elements.conversation_id?.value || "0");
     const data = await request(url).catch(() => null);
     if (data?.job_id) {
+      showProgress(tr("rag.querying"));
       await track(data.job_id);
     } else {
       setBusy(false);

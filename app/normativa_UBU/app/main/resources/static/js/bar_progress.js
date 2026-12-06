@@ -12,8 +12,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const uploadInput = document.getElementById("files");
   const uploadSummary = document.getElementById("upload-file-summary");
   const bulkDocumentsForm = document.getElementById("bulk-documents-form");
+  const processButtons = Array.from(document.querySelectorAll(
+    '#uploadForm button[type="submit"], [form="vectorForm"], [form="markdownForm"]'
+  )).filter((button) => !button.disabled);
+  const bulkDeleteButton = document.getElementById("docs-bulk-delete");
 
   let activeJob = null;
+  let busy = false;
 
   function tr(key, params) {
     return window.ubuTranslate ? window.ubuTranslate(key, params) : key;
@@ -60,24 +65,14 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function toggleButtons(disabled) {
-    // Permite subir PDF aunque haya un job activo, pero deshabilita los botones que inician procesos para evitar conflictos.
-    [vectorForm, markdownForm].forEach((form) => {
-      form?.querySelectorAll("button").forEach((button) => {
-        if (button === cancelButton) return;
-        button.disabled = disabled;
-      });
+    busy = disabled;
+    processButtons.forEach((button) => {
+      button.disabled = disabled;
     });
 
-    // En el panel de subida, deshabilitamos solo los botones que disparan procesos
-    uploadForm?.querySelectorAll("button").forEach((button) => {
-      if (button === cancelButton) return;
-      const isProcessButton = button.form && ["uploadForm", "markdownForm", "vectorForm"].includes(button.form.id);
-      if (isProcessButton) button.disabled = disabled;
-    });
-
-    const bulkDeleteButton = document.getElementById("docs-bulk-delete");
     if (bulkDeleteButton) {
-      const hasSelection = Boolean(document.querySelector(".user-row-checkbox:checked"));
+      bulkDeleteButton.toggleAttribute("data-process-busy", disabled);
+      const hasSelection = Boolean(bulkDocumentsForm?.querySelector(".user-row-checkbox:checked"));
       bulkDeleteButton.disabled = disabled || !hasSelection;
     }
   }
@@ -113,10 +108,13 @@ document.addEventListener("DOMContentLoaded", () => {
     toastEl.innerHTML = `
       <div class="d-flex">
         <div class="toast-body">
-          <strong class="me-2">${title}</strong>${message || ""}
+          <strong class="me-2"></strong>
         </div>
-        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
       </div>`;
+    toastEl.querySelector("strong").textContent = title;
+    toastEl.querySelector(".toast-body").append(message || "");
+    toastEl.querySelector(".btn-close").setAttribute("aria-label", tr("common.close"));
 
     container.appendChild(toastEl);
     const toast = new window.bootstrap.Toast(toastEl, { delay: 4500 });
@@ -305,7 +303,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function startVectorUpdate(event) {
     event.preventDefault();
-    if (!vectorForm) return;
+    if (!vectorForm || busy) return;
 
     try {
       setUIRunning(tr("vector.starting_ui"));
@@ -376,13 +374,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function startMarkdownConversion(event) {
     event.preventDefault();
-    if (!markdownForm) return;
+    if (!markdownForm || busy) return;
 
+    const body = new FormData(markdownForm, event.submitter);
     try {
       setUIRunning(tr("markdown.starting_ui"));
       const data = await fetchJson(markdownForm.action, {
         method: "POST",
-        body: new FormData(markdownForm, event.submitter),
+        body,
       });
 
       if (!data.job_id) {
@@ -441,7 +440,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function startDocumentUpload(event) {
     event.preventDefault();
-    if (!uploadForm) return;
+    if (!uploadForm || busy) return;
 
     try {
       setUIRunning(tr("documents.upload.starting"));
@@ -469,7 +468,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function startDocumentDelete(event) {
     event.preventDefault();
-    if (!bulkDocumentsForm) return;
+    if (!bulkDocumentsForm || busy) return;
 
     try {
       setUIRunning(tr("documents.delete.starting"));
@@ -544,7 +543,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const data = await fetchJson("/admin/jobs/active");
       const active = data?.document || data?.markdown || data?.vector;
-      if (!active) return;
+      if (!active || busy) return;
 
       const pick = data.document || data.markdown || data.vector;
       const pickedType = data.document ? "document" : (data.markdown ? "markdown" : "vector");

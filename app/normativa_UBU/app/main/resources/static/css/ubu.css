@@ -143,8 +143,58 @@ body[data-theme="light"] {
   color: var(--app-text-soft);
 }
 
-.ubu-chat-status:not(:empty) {
+.ubu-chat-feedback {
+  display: flex;
+  align-items: baseline;
+  gap: .55rem;
+}
+
+.ubu-chat-feedback:has(.ubu-chat-status:not(:empty)) {
   margin-top: .75rem;
+}
+
+.ubu-chat-spinner {
+  flex: none;
+  align-self: center;
+  width: .9rem;
+  height: .9rem;
+  border: 2px solid var(--ubu-red);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: ubu-chat-spin .8s linear infinite;
+}
+
+.ubu-chat-progress {
+  height: .3rem;
+  margin-top: .6rem;
+  overflow: hidden;
+  border-radius: 1rem;
+  background: var(--ubu-tint);
+}
+
+.ubu-chat-progress::before {
+  content: "";
+  display: block;
+  width: 35%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ubu-red);
+  animation: ubu-chat-progress 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes ubu-chat-progress {
+  to { transform: translateX(186%); }
+}
+
+@keyframes ubu-chat-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ubu-chat-progress::before,
+  .ubu-chat-spinner {
+    animation: none;
+  }
 }
 
 .ubu-chat-message {
@@ -188,6 +238,28 @@ body[data-theme="light"] {
 
 .ubu-chat-answer [data-chat-answer] {
   overflow-x: auto;
+}
+
+.delete-modal-panel {
+  background: #fff;
+  box-shadow: none;
+}
+
+.delete-modal-panel::before {
+  content: none;
+}
+
+.delete-modal-title {
+  font-size: 1.3rem;
+}
+
+.delete-modal-file {
+  display: inline;
+  overflow-wrap: anywhere;
+}
+
+.delete-modal-footer .btn-danger {
+  box-shadow: none;
 }
 
 .auth-page {

@@ -6,7 +6,7 @@
 
 .admin-users-layout {
   display: grid;
-  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  grid-template-columns: minmax(14rem, 17rem) minmax(0, 1fr);
   gap: 1.25rem;
   align-items: start;
 }
@@ -14,8 +14,6 @@
 .admin-user-form-card {
   border-radius: var(--app-radius-md);
   padding: 1.35rem;
-  position: sticky;
-  top: 1rem;
 }
 
 .admin-user-form-divider {
@@ -61,7 +59,7 @@
 
 .admin-users-filter {
   display: grid;
-  grid-template-columns: minmax(180px, 1.2fr) minmax(150px, 0.9fr) minmax(140px, 0.75fr) auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.9rem;
   align-items: end;
   border-radius: var(--app-radius-md);
@@ -69,78 +67,55 @@
   padding: 1rem;
 }
 
-.app-sticky-bar {
-  position: sticky;
-  top: var(--app-sticky-top, calc(var(--app-sticky-header-offset, 86px) + var(--app-sticky-breadcrumb-height, 44px) + 0.5rem));
-  z-index: 1020;
-}
-
-.app-sticky-surface {
-  background: rgba(36, 7, 12, 0.9);
-  border: 1px solid rgba(224, 114, 114, 0.2);
+.admin-filter-panel {
+  background: #fff;
+  border: var(--app-surface-border);
   border-radius: var(--app-radius-md);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.app-sticky-shell {
-  padding: 0.75rem;
+  padding: .8rem 1rem;
   margin-bottom: 1rem;
 }
 
-.app-filter-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.app-filter-toggle {
-  flex: 0 0 auto;
-}
-
+.app-filter-toolbar,
 .app-filter-actions {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
   flex-wrap: wrap;
+  gap: .55rem;
 }
 
-.app-sticky-surface .btn-primary,
-.app-sticky-surface .btn-danger,
-.app-sticky-surface .btn-outline-light,
-.admin-users-filter-actions .btn-primary,
-.admin-users-bulk-button {
-  color: #ffffff;
-}
-
-.app-sticky-surface .btn-outline-light,
-.admin-users-filter-actions .btn-outline-light {
-  background: var(--app-primary);
-  border-color: var(--app-primary);
-  color: #ffffff;
-}
-
-.app-sticky-surface .btn-outline-light:hover,
-.app-sticky-surface .btn-outline-light:focus,
-.admin-users-filter-actions .btn-outline-light:hover,
-.admin-users-filter-actions .btn-outline-light:focus {
-  background: var(--app-primary-hover);
-  border-color: var(--app-primary-hover);
-  color: #ffffff;
+.app-filter-toolbar {
+  justify-content: space-between;
 }
 
 .app-filter-collapse {
-  margin-top: 0.75rem;
+  margin-top: .75rem;
 }
 
-.app-sticky-shell .admin-users-filter {
+.admin-filter-panel .admin-users-filter {
   padding: 0;
 }
 
-body[data-theme="light"] .app-sticky-surface {
-  background: rgba(255, 247, 247, 0.94);
-  border-color: rgba(var(--app-primary-rgb), 0.18);
+.admin-table-meta {
+  color: var(--app-text-muted);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-table-meta-separator {
+  margin-inline: .25rem;
+}
+
+.admin-page td {
+  overflow-wrap: anywhere;
+}
+
+.admin-page .table-responsive:focus-visible {
+  outline: 2px solid var(--ubu-red);
+  outline-offset: -2px;
+}
+
+.admin-page .page-link {
+  box-shadow: none;
 }
 
 .admin-users-filter .form-label {
@@ -181,6 +156,8 @@ body[data-theme="light"] .app-sticky-surface {
 }
 
 .admin-users-filter-actions {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
   justify-content: flex-end;
 }
 
@@ -1030,6 +1007,7 @@ body[data-theme="light"] .app-query-card-cta{
 
 .table-responsive{
   border-radius: inherit;
+  overflow-x: auto;
 }
 
 .app-table{
@@ -1121,14 +1099,13 @@ body[data-theme="light"] .app-table tbody tr:hover > * {
   word-break: break-word;
 }
 
-@media (max-width: 767.98px){
+@media (max-width: 991.98px) {
   .admin-users-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
+}
 
-  .admin-user-form-card {
-    position: static;
-  }
+@media (max-width: 575.98px) {
 
   .admin-users-filter {
     grid-template-columns: 1fr;
@@ -1319,7 +1296,7 @@ body[data-theme="light"] .app-table tbody tr:hover > * {
   flex-direction: column;
   justify-content: center;
   align-items: stretch;
-  gap: .5rem;
+  gap: .3rem;
   width: 100%;
   max-width: 152px;
   margin-inline: auto;
@@ -1337,7 +1314,7 @@ body[data-theme="light"] .app-table tbody tr:hover > * {
 .table-actions .btn{
   width: 100%;
   min-width: 0;
-  min-height: 46px;
+  min-height: 2rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1360,14 +1337,7 @@ body[data-theme="light"] .app-table tbody tr:hover > * {
 
 .app-table .btn-primary,
 .app-table .btn-danger,
-.app-table .btn-outline-light,
-.docs-chunks-button {
-  color: #ffffff;
-}
-
-.docs-chunks-button,
-.docs-chunks-button:hover,
-.docs-chunks-button:focus {
+.app-table .btn-outline-light {
   color: #ffffff;
 }
 

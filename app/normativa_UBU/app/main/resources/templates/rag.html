@@ -55,7 +55,11 @@
           <button class="btn btn-primary" type="submit">{{ t("rag.ask_button") }}</button>
           <button class="btn btn-outline-secondary" type="button" data-chat-cancel hidden>{{ t("rag.cancel_button") }}</button>
         </div>
-        <p class="ubu-chat-status" role="status" data-chat-status></p>
+        <div class="ubu-chat-feedback">
+          <span class="ubu-chat-spinner" data-chat-spinner aria-hidden="true" hidden></span>
+          <p id="chat-status" class="ubu-chat-status" role="status" data-chat-status></p>
+        </div>
+        <div class="ubu-chat-progress" role="progressbar" aria-labelledby="chat-status" data-chat-progress hidden></div>
       </form>
 
     {% endif %}

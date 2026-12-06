@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% block title %}{{ t("docs.page_title") }}{% endblock %}
-{% block main_content_class %} documents-page-shell{% endblock %}
 
 {% block styles %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/documents.css') }}">
@@ -9,20 +8,19 @@
 {% endblock %}
 
 {% block content %}
-  <div class="documents-page">
-    <div class="ubu-page-heading"><h1>{{ t("nav.manage_documents") }}</h1></div>
-    <div class="admin-users-layout documents-admin-layout">
-      <aside class="upload-card admin-user-form-card documents-upload-panel">
-        <div class="documents-manage-banner">
-          <p class="mb-0">{{ t("docs.manage_subtitle") }}</p>
-        </div>
-
+  <div class="admin-page">
+    <div class="ubu-page-heading">
+      <h1>{{ t("nav.manage_documents") }}</h1>
+      <p>{{ t("docs.manage_subtitle") }}</p>
+    </div>
+    <div class="admin-users-layout">
+      <aside class="admin-user-form-card app-surface">
         <form id="uploadForm"
               method="POST"
               action="{{ url_for('admin.upload_documents') }}"
               enctype="multipart/form-data"
               class="upload-panel text-start">
-          {{ upload_form.hidden_tag() }}
+          {% if upload_form.csrf_token is defined %}{{ upload_form.csrf_token(id="upload-csrf-token") }}{% endif %}
 
           <div class="upload-dropzone mb-3">
             <div class="upload-file-picker">
@@ -30,6 +28,7 @@
                 id="files",
                 class="upload-input",
                 accept="application/pdf",
+                aria_describedby="upload-help",
                 multiple=True,
                 required=True
               ) }}
@@ -46,7 +45,7 @@
               </label>
             </div>
 
-            <div class="form-text mt-2">{{ t("docs.upload_help") }}</div>
+            <div id="upload-help" class="form-text mt-2">{{ t("docs.upload_help") }}</div>
           </div>
 
           <div class="mb-3">
@@ -66,7 +65,7 @@
                 <button form="markdownForm"
                         type="submit"
                         id="docs-markdown-button"
-                        class="btn btn-outline-light w-100"
+                        class="btn btn-outline-secondary w-100"
                         data-bs-toggle="tooltip"
                         data-bs-title="{{ t('docs.markdown_button_tooltip') }}"
                         {% if pending_markdown == 0 %}disabled{% endif %}>
@@ -78,7 +77,7 @@
                 <button form="vectorForm"
                         type="submit"
                         id="docs-vector-button"
-                        class="btn btn-primary w-100"
+                        class="btn btn-outline-secondary w-100"
                         data-bs-toggle="tooltip"
                         data-bs-title="{{ t('docs.vector_button_tooltip') }}">
                   {{ t("docs.vector_button") }}
@@ -89,10 +88,10 @@
         </form>
 
         <form id="vectorForm" method="POST" action="{{ url_for('admin.update_vector_db') }}" class="d-none">
-          {{ post_form.hidden_tag() }}
+          {% if post_form.csrf_token is defined %}{{ post_form.csrf_token(id="vectorForm-csrf-token") }}{% endif %}
         </form>
         <form id="markdownForm" method="POST" action="{{ url_for('admin.convert_documents_to_markdown') }}" class="d-none">
-          {{ post_form.hidden_tag() }}
+          {% if post_form.csrf_token is defined %}{{ post_form.csrf_token(id="markdownForm-csrf-token") }}{% endif %}
         </form>
 
         <div id="job-progress" data-finished="false" class="mt-4 d-none" aria-label="{{ t('docs.progress_aria') }}">
@@ -104,26 +103,26 @@
             {{ t("docs.running_default") }}
           </div>
           <div class="mt-3 text-center">
-            <button id="cancel-job-button" type="button" class="btn btn-outline-light btn-header d-none">
+            <button id="cancel-job-button" type="button" class="btn btn-outline-secondary btn-header d-none">
               {{ t("docs.cancel_process") }}
             </button>
           </div>
         </div>
       </aside>
 
-      <section class="admin-users-table-panel documents-section">
+      <section class="admin-users-table-panel">
         {% set documents_has_filters = filters.name or filters.status or filters.markdown %}
-        <div class="app-sticky-bar app-sticky-surface app-sticky-shell">
+        <div class="admin-filter-panel">
           <div class="app-filter-toolbar">
-            <button class="btn btn-outline-light btn-sm app-filter-toggle"
+            <button class="btn btn-outline-secondary btn-sm app-filter-toggle"
                     id="docs-filter-toggle"
                     type="button"
                     data-bs-toggle="collapse"
                     data-bs-target="#documentsFilterCollapse"
                     aria-controls="documentsFilterCollapse"
-                    aria-expanded="false"
+                    aria-expanded="{{ 'true' if documents_has_filters else 'false' }}"
                     aria-label="{{ t('common.filter') }}">
-              <i class="bi bi-funnel" aria-hidden="true"></i>
+              {{ t("common.filter") }}
             </button>
 
             <div class="app-filter-actions">
@@ -143,8 +142,8 @@
             </div>
           </div>
 
-          <div id="documentsFilterCollapse" class="collapse app-filter-collapse">
-          <form method="GET" action="{{ url_for('admin.documents_list_page') }}" class="admin-users-filter users-filter documents-filter mb-0">
+          <div id="documentsFilterCollapse" class="collapse app-filter-collapse{% if documents_has_filters %} show{% endif %}">
+          <form method="GET" action="{{ url_for('admin.documents_list_page') }}" class="admin-users-filter users-filter mb-0">
           <div>
             <label for="doc-name-filter" class="form-label">{{ t("common.name") }}</label>
             <input id="doc-name-filter"
@@ -178,7 +177,7 @@
 
           <div class="admin-users-filter-actions">
             <button type="submit" class="btn btn-primary" id="docs-filter-apply">{{ t("common.filter") }}</button>
-            <a href="{{ url_for('admin.documents_list_page') }}" class="btn btn-outline-light">{{ t("common.clear") }}</a>
+            <a href="{{ url_for('admin.documents_list_page') }}" class="btn btn-outline-secondary">{{ t("common.clear") }}</a>
           </div>
         </form>
           </div>
@@ -188,10 +187,10 @@
           <div class="alert alert-info mt-4">{{ t("docs.empty") }}</div>
         {% else %}
           <form id="bulk-documents-form" method="POST" action="{{ url_for('admin.bulk_delete_documents') }}">
-            {{ post_form.hidden_tag() }}
+            {% if post_form.csrf_token is defined %}{{ post_form.csrf_token(id="bulk-documents-form-csrf-token") }}{% endif %}
 
-            <div class="table-card">
-              <div class="table-responsive">
+            <div class="table-card mt-0">
+              <div class="table-responsive" tabindex="0" role="region" aria-label="{{ t('nav.manage_documents') }}">
                 <table class="table table-hover align-middle mb-0 app-table">
                   <thead>
                     <tr>
@@ -227,7 +226,7 @@
                           {% set doc_chunks = (chunk_details_by_doc or {}).get(d.id) or [] %}
                           {% if doc_chunks %}
                             <button type="button"
-                                    class="btn btn-sm btn-outline-light docs-chunks-button"
+                                    class="btn btn-sm btn-outline-secondary docs-chunks-button"
                                     data-bs-toggle="modal"
                                     data-bs-target="#chunksModal"
                                     data-consulta-id="doc-{{ d.id }}"
@@ -240,7 +239,7 @@
                           {% endif %}
                         </td>
                         <td>
-                          <div class="d-flex flex-column gap-1">
+                          <div class="d-flex flex-column align-items-start gap-1">
                             {% if d.status == "indexado" %}
                               <span class="badge text-bg-success">{{ t("docs.indexed") }}</span>
                             {% elif d.status == "procesado" %}
@@ -256,12 +255,8 @@
                               <span class="badge text-bg-secondary">{{ t("docs.not_indexed") }}</span>
                             {% endif %}
 
-                            {% if markdown_status.get(d.id) %}
-                              <span class="badge text-bg-success">{{ t("docs.with_markdown") }}</span>
-                              <span class="doc-status small">{{ t("docs.markdown_ready") }}</span>
-                            {% else %}
-                              <span class="badge text-bg-secondary">{{ t("docs.without_markdown") }}</span>
-                              <span class="doc-status small">{{ t("docs.markdown_pending") }}</span>
+                            {% if d.status != "con markdown" %}
+                              <small class="doc-meta-inline">{{ t("docs.with_markdown" if markdown_status.get(d.id) else "docs.without_markdown") }}</small>
                             {% endif %}
                           </div>
                         </td>
@@ -269,31 +264,31 @@
                         <td class="text-center">
                           <div class="table-actions">
                             <a href="{{ url_for('admin.view_document', doc_id=d.id, format='pdf') }}"
-                               class="btn btn-sm btn-outline-light"
+                               class="btn btn-sm btn-outline-secondary"
                                target="_blank"
                                rel="noopener noreferrer">
                               {{ t("docs.view_pdf") }}
                             </a>
 
                             <a href="{{ url_for('admin.download_document', doc_id=d.id, format='pdf') }}"
-                               class="btn btn-sm btn-outline-light">
+                               class="btn btn-sm btn-outline-secondary">
                               {{ t("docs.download_pdf") }}
                             </a>
 
                             {% if markdown_status.get(d.id) %}
                               <a href="{{ url_for('admin.view_document', doc_id=d.id, format='markdown', render='html') }}"
-                                 class="btn btn-sm btn-outline-light"
+                                 class="btn btn-sm btn-outline-secondary"
                                  target="_blank"
                                  rel="noopener noreferrer">
                                 {{ t("docs.view_markdown") }}
                               </a>
 
                               <a href="{{ url_for('admin.download_document', doc_id=d.id, format='markdown') }}"
-                                 class="btn btn-sm btn-outline-light">
+                                 class="btn btn-sm btn-outline-secondary">
                                 {{ t("docs.download_markdown") }}
                               </a>
                               <button type="submit" form="markdownForm" name="doc_id" value="{{ d.id }}"
-                                      class="btn btn-sm btn-outline-light">
+                                      class="btn btn-sm btn-outline-secondary">
                                 {{ t("docs.regenerate_markdown") }}
                               </button>
                             {% endif %}
@@ -348,7 +343,7 @@
             <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mt-4">
               <p class="page-info mb-0">{{ t("common.page", page=page, total_pages=total_pages, total_items=total_docs, items_label=t("docs.count", count='').strip()) }}</p>
 
-              <nav aria-label="Páginación documentos">
+              <nav aria-label="{{ t('nav.manage_documents') }}">
                 <ul class="pagination pagination-sm justify-content-center mb-0">
                   <li class="page-item{% if page <= 1 %} disabled{% endif %}">
                     <a class="page-link" href="{% if page > 1 %}{{ url_for('admin.documents_list_page', page=page-1, name=filters.name, status=filters.status, markdown=filters.markdown) }}{% else %}#{% endif %}"{% if page <= 1 %} tabindex="-1" aria-disabled="true"{% endif %}>
@@ -374,5 +369,8 @@
 
   {% include "components/modal_delete.html" %}
   {% include "components/modal_chunks.html" %}
+{% endblock %}
+
+{% block scripts %}
   <script src="{{ url_for('static', filename='js/bar_progress.js') }}"></script>
 {% endblock %}

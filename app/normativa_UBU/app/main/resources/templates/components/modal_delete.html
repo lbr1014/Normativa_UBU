@@ -29,11 +29,8 @@
           <p>{{ delete_message }}</p>
           <p class="delete-modal-file mb-0 text-break" id="deleteItemName"></p>
         {% else %}
-        <p class="delete-modal-question"
-           data-delete-template="{{ t('modal.delete_question', item='__ITEM__') }}">
-          {{ t("modal.delete_question", item="") }}
-          <span class="delete-modal-file" id="deleteItemName"></span>
-        </p>
+          {% set question_parts = t('modal.delete_question', item='__ITEM__').split('__ITEM__') %}
+          <p class="delete-modal-question">{{ question_parts[0] }}<span class="delete-modal-file" id="deleteItemName"></span>{{ question_parts[1] }}</p>
         {% endif %}
       </div>
 

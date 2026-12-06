@@ -30,44 +30,19 @@ function initDeleteModal(modalId = "deleteConfirmModal") {
   const deleteModal = document.getElementById("deleteConfirmModal")
   const deleteName = document.getElementById("deleteItemName")
   const confirmBtn = document.getElementById("confirmDeleteBtn")
-  const deleteQuestion = deleteModal?.querySelector(".delete-modal-question")
-
   if (!deleteModal || !deleteName || !confirmBtn) return
 
-  let currentFormId = null
-  let submitName = null
-  let submitValue = null
-
-  deleteModal.addEventListener("show.bs.modal", function (event) {
-
-      const button = event.relatedTarget
-
-      const itemName = button.getAttribute("data-item-name")
-      const formId = button.getAttribute("data-form-id")
-      submitName = button.getAttribute("data-submit-name")
-      submitValue = button.getAttribute("data-submit-value")
-
-      deleteName.textContent = itemName
-      if (deleteQuestion) {
-          const template = deleteQuestion.dataset.deleteTemplate || "{item}"
-          deleteQuestion.firstChild.textContent = template.replace("__ITEM__", "").trim().replace(/\s+\?$/, " ")
-      }
-      currentFormId = formId
-
+  deleteModal.addEventListener("show.bs.modal", (event) => {
+    const trigger = event.relatedTarget
+    deleteName.textContent = trigger?.dataset.itemName || ""
+    confirmBtn.setAttribute("form", trigger?.dataset.formId || "")
+    confirmBtn.name = trigger?.dataset.submitName || ""
+    confirmBtn.value = trigger?.dataset.submitValue || ""
+    confirmBtn.disabled = !confirmBtn.form
   })
 
-  confirmBtn.addEventListener("click", function () {
-      if (currentFormId) {
-          const form = document.getElementById(currentFormId)
-          if (form && submitName && submitValue) {
-              const input = document.createElement("input")
-              input.type = "hidden"
-              input.name = submitName
-              input.value = submitValue
-              form.appendChild(input)
-          }
-          form?.submit()
-      }
+  confirmBtn.addEventListener("click", () => {
+    window.bootstrap?.Modal.getInstance(deleteModal)?.hide()
   })
 }
 
@@ -75,14 +50,15 @@ function initAdminUserSelection() {
   const selectAll = document.getElementById("select-all-users")
   const checkboxes = document.querySelectorAll(".user-row-checkbox")
   const bulkButtons = document.querySelectorAll(".admin-users-bulk-button")
-  if (!selectAll || !checkboxes.length) return
+  if (!selectAll) return
+  selectAll.disabled = !checkboxes.length
 
   function updateBulkState() {
     const checkedCount = document.querySelectorAll(".user-row-checkbox:checked").length
-    selectAll.checked = checkedCount === checkboxes.length
+    selectAll.checked = checkedCount > 0 && checkedCount === checkboxes.length
     selectAll.indeterminate = checkedCount > 0 && checkedCount < checkboxes.length
     bulkButtons.forEach((button) => {
-      button.disabled = checkedCount === 0
+      button.disabled = checkedCount === 0 || button.hasAttribute("data-process-busy")
     })
   }
 
