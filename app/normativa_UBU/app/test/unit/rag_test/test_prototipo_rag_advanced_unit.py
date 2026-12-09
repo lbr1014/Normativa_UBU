@@ -10,6 +10,7 @@ import os
 import sys
 import types
 import unittest
+from contextlib import closing
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
@@ -87,6 +88,37 @@ def _import_real_prototipo_with_env(env: dict[str, str | None]):
 
 
 class PrototipoRAGFullCoverageUnitTest(unittest.TestCase):
+    def test_article_reference_recovers_body_without_vector_candidates(self):
+        from qdrant_client import QdrantClient
+
+        m = _import_real_prototipo_with_env({})
+        with closing(QdrantClient(":memory:")) as client:
+            collection = m.VectorBaseDocument.get_collection_name()
+            client.create_collection(
+                collection, vectors_config=m.qmodels.VectorParams(size=1, distance=m.qmodels.Distance.COSINE)
+            )
+            passages = [
+                (1, "Artículo 160", "Contenido de otro artículo."),
+                (2, "Artículo 60 bis", "Contenido del artículo adicional."),
+                (3, "Artículo 60", "## Artículo 60"),
+                (4, "Artículo 60", "Contenido que responde a la pregunta."),
+                (5, "Artículo 61", "Se aplicará lo previsto en el artículo 60."),
+            ]
+            client.upsert(collection, [
+                m.qmodels.PointStruct(
+                    id=point_id,
+                    vector=[1.0],
+                    payload={"content": content, "metadata": {"section_path": [heading]}},
+                )
+                for point_id, heading, content in passages
+            ])
+            with patch.object(m, "qdrant", client), patch.object(
+                m.VectorBaseDocument, "_ensure_collection"
+            ), patch.object(m, "embedding_model") as embedding:
+                results = m.recuperacion_chunk_con_scores("¿Qué dice el artículo 60?")
+                self.assertEqual([point.id for point in results], [4])
+                embedding.assert_not_called()
+
     def test_settings_branch_env_num_gpu_overrides_default(self):
         """
         Verifica que la configuración del número de GPU utilizadas por Ollama puede sobrescribirse mediante variables de entorno.

@@ -1965,6 +1965,67 @@ def normalize_retrieval_k(k: int | None = None) -> int:
     return max(DEFAULT_RAG_MIN_CHUNKS, int(k or DEFAULT_RAG_MAX_CHUNKS))
 
 
+_ARTICLE_REFERENCE = re.compile(
+    r"\b(?:articulo\s+|art\.\s*)(\d+)\b(?![.,]\d)(?:\s*\.?\s*(bis|ter|quater)\b)?"
+)
+_ARTICLE_HEADING = re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*{1,2})?")
+
+
+def _find_article_passages(query: str, query_filter: qmodels.Filter | None) -> list[qmodels.Record]:
+    references = set(_ARTICLE_REFERENCE.findall(_normalize_search_text(query)))
+    if len(references) != 1:
+        return []
+
+    reference = next(iter(references))
+    article_filter = qmodels.Filter(
+        must=[query_filter] if query_filter is not None else None,
+        should=[
+            qmodels.FieldCondition(key=field, match=qmodels.MatchText(text=reference[0]))
+            for field in ("metadata.section_path", "content")
+        ],
+    )
+    query_terms = set(extract_keywords(query))
+    matches = []
+    offset = None
+    VectorBaseDocument._ensure_collection()
+    while True:
+        records, offset = qdrant.scroll(
+            collection_name=VectorBaseDocument.get_collection_name(),
+            scroll_filter=article_filter,
+            limit=128,
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
+        )
+        for record in records:
+            payload = record.payload or {}
+            metadata = payload.get("metadata") or {}
+            content = (payload.get("content") or "").strip()
+            if not content or re.fullmatch(r"#{1,6}[^\n]*", content):
+                continue
+            lines = [*reversed(metadata.get("section_path") or []), content.splitlines()[0]]
+            headings = (
+                _ARTICLE_REFERENCE.match(_ARTICLE_HEADING.sub("", _normalize_search_text(line), count=1))
+                for line in lines
+            )
+            heading = next((match for match in headings if match), None)
+            if heading and heading.groups(default="") == reference:
+                matches.append(record)
+        if offset is None:
+            break
+
+    def priority(record):
+        metadata = record.payload.get("metadata") or {}
+        title_terms = set(extract_keywords(metadata.get("title") or "", max_keywords=32))
+        return (
+            -len(query_terms & title_terms),
+            str(metadata.get("document_id")),
+            metadata.get("segment_index") or 0,
+        )
+
+    return sorted(matches, key=priority)
+
+
 def recuperacion_chunk_con_scores(
     user_query: str,
     k: int = DEFAULT_RAG_MAX_CHUNKS,
@@ -1973,7 +2034,7 @@ def recuperacion_chunk_con_scores(
     page: int | None = None,
     level: int | None = None,
     min_similarity: float | None = DEFAULT_RAG_MIN_SIMILARITY,
-) -> list[qmodels.ScoredPoint]:
+) -> list[qmodels.ScoredPoint | qmodels.Record]:
     """
     Recupera los k chunks mÃ¡s similares desde Qdrant, incluyendo score e id del punto.
 
@@ -1991,7 +2052,6 @@ def recuperacion_chunk_con_scores(
         _embedding_execution_backend(),
     )
     k = normalize_retrieval_k(k)
-    query_vector = embedding_model(user_query, to_list=True, is_query=True)
     query_filter = build_metadata_filter(
         document_id=document_id,
         structure_type=structure_type,
@@ -2000,6 +2060,14 @@ def recuperacion_chunk_con_scores(
     )
     _log_qdrant_query_filter(query_filter)
 
+    try:
+        article_passages = _find_article_passages(user_query, query_filter)
+        if article_passages:
+            return article_passages[:k]
+    except QDRANT_RECOVERABLE_ERRORS as e:
+        logger.warning("Búsqueda por referencia de artículo no disponible: %s", e)
+
+    query_vector = embedding_model(user_query, to_list=True, is_query=True)
     try:
         points = _qdrant_query_points(
             query_vector=query_vector,
