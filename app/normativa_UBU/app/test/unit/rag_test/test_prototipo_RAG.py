@@ -1739,7 +1739,28 @@ class PrototipoRAGSmokeUnitTest(unittest.TestCase):
             ]
             result = asyncio.run(self.m._compose_chat_answer("¿Quién resuelve y cuándo?", evidence, model="test"))
         self.assertEqual(result, ("El Consejo resuelve al finalizar el curso [1].", {1}))
-        self.assertNotIn("certificado", generate.await_args.args[0])
+        verification = json.loads(generate.await_args.args[0].split("\n", 1)[1])
+        self.assertEqual(verification["respuesta"], result[0])
+        self.assertEqual(set(verification["fragmentos"]), {"1", "2"})
+
+    def test_chat_answer_revises_a_missing_detail_present_in_an_uncited_fragment(self):
+        evidence = {
+            1: {"citas": ["El Consejo resuelve."]},
+            2: {"citas": ["La resolución se publica en septiembre."]},
+        }
+        complete = "El Consejo resuelve [1]. La resolución se publica en septiembre [2]."
+        with patch.object(self.m, "_run_rag_generation", new_callable=unittest.mock.AsyncMock) as generate:
+            generate.side_effect = [
+                json.dumps({"respuesta": "El Consejo resuelve [1]. No consta cuándo se publica."}),
+                '{"responde":false}',
+                '{"responde":false}',
+                json.dumps({"respuesta": complete}),
+                '{"responde":true}',
+            ]
+            result = asyncio.run(self.m._compose_chat_answer(
+                "¿Quién resuelve y cuándo se publica?", evidence, model="test",
+            ))
+        self.assertEqual(result, (complete, {1, 2}))
 
     def test_chat_answer_abstains_when_the_only_output_is_citations(self):
         evidence = {1: {"titulo": "Normativa UBU", "citas": ["El plazo es de diez días."]}}

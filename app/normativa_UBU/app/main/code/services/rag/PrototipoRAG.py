@@ -2622,7 +2622,10 @@ async def obtener_mejor_chunk(
         "application": r"\b(?:solicitud|presentación|procedimiento|competencia|premios|requisitos)\b",
         "eligibility_and_assessment": ELIGIBILITY_SECTION + "|" + ASSESSMENT_SECTION,
     }.get(intent)
-    if relevant_sections:
+    if isinstance(points[0], qmodels.Record):
+        # Exact article retrieval already selected the body of the requested section.
+        section_sources = retrieved[:RAG_CONTEXT_LIMIT]
+    elif relevant_sections:
         for item in retrieved[:RAG_CONTEXT_LIMIT]:
             path = item["metadata"].get("section_path") or []
             section = path[-1] if path else ""
@@ -2836,15 +2839,12 @@ async def _compose_chat_answer(
     ))
     guidance = "Responde las partes respaldadas e indica específicamente qué dato no consta. " if partial else ""
     if comparison:
-        # Keep the threshold and its exception together in the drafting context.
         rank = comparison["fragmento"]
-        evidence = {rank: evidence[rank]}
-        inputs["fragmentos"] = evidence
         guidance = (
-            "Redacta dos frases breves. En la primera di si la nota alcanza el mínimo, "
+            "Si se pregunta por la nota, indica si alcanza el mínimo, "
             "usando inferior_al_minimo: true significa que no alcanza el mínimo ordinario. "
-            "En la segunda menciona la excepción del fragmento si existe, sin prometer que se aplique. "
-            f"Coloca [{rank}] al final de cada frase antes del punto. "
+            "Menciona la excepción del fragmento si existe, sin prometer que se aplique. "
+            f"Cita [{rank}] para el mínimo y la excepción. "
         )
 
     current_question = question.removeprefix("Pregunta actual: ").split("\n", 1)[0]
@@ -2894,6 +2894,11 @@ async def _compose_chat_answer(
             + guidance
         )
 
+    drafting_prompt += (
+        "Enumera mentalmente cada dato solicitado y responde a todos los que tengan respaldo. "
+        "Si falta alguno, identifica ese dato y limita la ausencia a los fragmentos consultados. "
+        "Si hay una comparación de notas, úsala para esa parte y responde también a las demás. "
+    )
     if conversation_topic:
         drafting_prompt += (
             "Usa el tema del chat solo para interpretar referencias de la pregunta actual. "
@@ -2926,6 +2931,8 @@ async def _compose_chat_answer(
         "con evidencia e indica qué dato falta. "
         + ("Para una solicitud, acepta que se explique la concesión respaldada y se indique que las citas no detallan una solicitud individual. " if application else "")
         + ("Acepta comparaciones directas de las notas indicadas. " if comparison else "")
+        + "Revisa cada dato solicitado. Rechaza una omisión o un «No consta» si otro fragmento disponible aporta ese dato. "
+        "Para verificar afirmaciones, exige respaldo en el fragmento citado por la respuesta. "
         + 'Devuelve solo {"responde":true} si cumple todo o {"responde":false} si no.\n'
     )
     revision = (
@@ -2936,7 +2943,7 @@ async def _compose_chat_answer(
     )
 
     async def verify(text: str, ranks: set[int]) -> bool:
-        verification = {"pregunta": question, "fragmentos": {rank: evidence[rank] for rank in ranks}, "respuesta": text}
+        verification = {"pregunta": question, "fragmentos": evidence, "respuesta": text}
         if conversation_topic:
             verification["tema_del_chat"] = conversation_topic
         if comparison and comparison["fragmento"] in ranks:
@@ -2957,7 +2964,7 @@ async def _compose_chat_answer(
         ))
         original = _format_eligibility_answer(draft, evidence) if compound else draft.get("respuesta")
         if not isinstance(original, str) or not original.strip():
-            break
+            continue
         answer, cited = _grounded_draft_text(original, evidence)
         if not cited:
             if re.search(r"\[\d{1,3}\]", original):
